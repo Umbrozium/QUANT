@@ -1,0 +1,113 @@
+name: Windows Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      QUANT_TOOLS_RELEASE: v1.24.1
+      QUANT_TOOLS_ARCHIVE: QUANT-1.24.1-Windows-x64.zip
+      QUANT_TOOLS_SHA256: 78c3f3c3bcca65488c69afd3490a194fc49eb1f9b2f996119ac704282dce02f4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Restore verified runtime tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = "https://github.com/noqter/QUANT/releases/download/$env:QUANT_TOOLS_RELEASE/$env:QUANT_TOOLS_ARCHIVE"
+          $archive = Join-Path $env:RUNNER_TEMP $env:QUANT_TOOLS_ARCHIVE
+          curl.exe --fail --location --retry 3 --retry-delay 5 --output $archive $url
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download the official QUANT runtime tools.' }
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:QUANT_TOOLS_SHA256) {
+            throw "Runtime tools archive SHA-256 mismatch: $actual"
+          }
+          .\restore-tools.ps1 -Archive $archive
+
+      - name: Build release executable
+        shell: pwsh
+        run: .\sestavit.ps1
+
+      - name: Test bundled UI tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tools\node.exe --test ui\mcp.test.cjs ui\phone.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'UI tool tests failed.' }
+
+      - name: Create portable package
+        shell: pwsh
+        run: .\portable.ps1
+
+      - name: Stage and verify artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-ChildItem -LiteralPath .\dist -Filter 'QUANT-*-Windows-x64.zip' -File | Select-Object -First 1
+          if (!$zip) { throw 'Portable package was not created.' }
+          $stage = Join-Path $PWD 'dist\package'
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
+          $app = Join-Path $stage 'QUANT'
+          $required = @(
+            'QUANT.exe',
+            'LICENSE.txt',
+            'THIRD_PARTY.md',
+            'README.md',
+            'START.txt',
+            'msvcp140.dll',
+            'msvcp140_1.dll',
+            'vcruntime140.dll',
+            'vcruntime140_1.dll',
+            'tools\mcp.cjs',
+            'tools\en.json',
+            'tools\ffmpeg.exe',
+            'tools\ffprobe.exe',
+            'tools\node.exe',
+            'tools\yt-dlp.exe',
+            'tools\onnxruntime.dll',
+            'tools\u2netp.onnx'
+          )
+          foreach ($name in $required) {
+            if (!(Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) {
+              throw "Missing from package: $name"
+            }
+          }
+          if (Test-Path -LiteralPath (Join-Path $app 'everythingQUANT')) {
+            throw 'User data folder must not be packaged.'
+          }
+          $check = Start-Process -FilePath (Join-Path $app 'QUANT.exe') -ArgumentList '--check-package' -Wait -PassThru -WindowStyle Hidden
+          if ($check.ExitCode -ne 0) {
+            throw "Packaged QUANT check failed with exit code $($check.ExitCode)."
+          }
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: QUANT-Windows-x64
+          path: dist\package
+          if-no-files-found: error
+          retention-days: 30
