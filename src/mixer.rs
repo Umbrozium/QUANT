@@ -3,17 +3,38 @@ use wasapi::{Device, DeviceEnumerator, Direction};
 use windows::{
     Win32::{
         Media::Audio::{Endpoints::*, *},
-        System::Com::CLSCTX_ALL,
+        System::Com::{CLSCTX_ALL, CoTaskMemFree},
     },
-    core::Interface,
+    core::{Interface, BOOL, GUID, PCWSTR, PWSTR},
 };
+use windows_core::implement;
 type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 use controls::{font, place, tooltip};
 use layout::{green, MUTED, RED, TEXT, tr};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::thread;
 const MAX_DB: f32 = 999_999.;
+// The app session is pinned at this scalar while its audio is captured,
+// straightened, and rendered back with makeup gain. The transfer factor was
+// measured across the shared engine at the bottom of its volume curve; it
+// keeps the restored playback unity even when the endpoint applies dynamics.
+const HUSH: f32 = 1e-6;
+const HUSH_TRANSFER: f32 = 1.4;
+const HUSH_EFFECTIVE: f32 = HUSH * HUSH_TRANSFER;
+// Pre-gain gate: captured samples far above the hush floor are never
+// multiplied. Post-gain gate: anything that would exceed +12 dBFS is
+// silenced before the limiter, so a missed volume reset can never be
+// amplified into the endpoint.
+const HUSH_GATE: f32 = HUSH * 32.;
+const POST_GATE: f32 = 4.0;
+const CEILING: f32 = 0.96;
+const LOOKAHEAD_S: f32 = 0.005;
+const RELEASE_S: f32 = 0.12;
+const MAKEUP_SMOOTH_S: f32 = 0.01;
+const SETTLE_CLEAN: Duration = Duration::from_millis(200);
+const SETTLE_QUIET: Duration = Duration::from_millis(400);
+const SETTLE_MAX: Duration = Duration::from_millis(2500);
 const DIGITAL: Color32 = Color32::from_rgb(161, 187, 255);
 const SOFTWARE_ONLY: Range = Range {
     min: 0.,
@@ -159,6 +180,76 @@ fn sessions(device: &Device) -> Res<Vec<Session>> {
         Ok(result)
     }
 }
+unsafe fn take_wide(ptr: PWSTR) -> Option<String> {
+    let out = if ptr.is_null() {
+        None
+    } else {
+        unsafe { ptr.to_string().ok() }
+    };
+    unsafe { CoTaskMemFree(Some(ptr.0 as _)) };
+    out
+}
+unsafe fn session_id(info: &IAudioSessionControl2) -> Option<String> {
+    let ptr = unsafe { info.GetSessionIdentifier().ok()? };
+    unsafe { take_wide(ptr) }
+}
+unsafe fn session_instance_id(info: &IAudioSessionControl2) -> Option<String> {
+    let ptr = unsafe { info.GetSessionInstanceIdentifier().ok()? };
+    unsafe { take_wide(ptr) }
+}
+fn is_hush(volume: f32) -> bool {
+    volume.is_finite() && (volume - HUSH).abs() <= HUSH * 0.5
+}
+fn persist_saved(saved: &HashMap<String, f32>) {
+    let _ = write("hush", saved);
+}
+fn snapshot_saved(saved: &Mutex<HashMap<String, f32>>, s: &Session, fallback: f32) {
+    let Some(id) = (unsafe { session_id(&s.info) }) else {
+        return;
+    };
+    let Ok(volume) = (unsafe { s.volume.GetMasterVolume() }) else {
+        return;
+    };
+    let mut map = saved.lock().unwrap();
+    if is_hush(volume) {
+        map.entry(id).or_insert(if is_hush(fallback) { 1.0 } else { fallback });
+    } else {
+        map.insert(id, volume.clamp(0., 1.));
+    }
+    persist_saved(&map);
+}
+fn restore_tree(
+    device: &Device,
+    root: u32,
+    procs: &HashMap<u32, (String, u32)>,
+    saved: &Mutex<HashMap<String, f32>>,
+) -> Res<usize> {
+    let live = sessions(device)?;
+    let mut guard = saved.lock().unwrap();
+    let mut restored = 0;
+    for s in live
+        .into_iter()
+        .filter(|s| s.pid == root || contains_process(procs, root, s.pid))
+    {
+        let id = unsafe { session_id(&s.info) };
+        let volume = unsafe { s.volume.GetMasterVolume()? };
+        if is_hush(volume) {
+            let target = id
+                .as_ref()
+                .and_then(|i| guard.get(i).copied())
+                .unwrap_or(1.0)
+                .clamp(0., 1.);
+            let target = if target.is_finite() { target } else { 1.0 };
+            unsafe { s.volume.SetMasterVolume(target, std::ptr::null())? };
+            restored += 1;
+        }
+        if let Some(id) = id {
+            guard.remove(&id);
+        }
+    }
+    persist_saved(&guard);
+    Ok(restored)
+}
 pub(super) fn processes() -> HashMap<u32, (String, u32)> {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
@@ -235,41 +326,638 @@ enum Change {
     Volume(u32, u32),
     Mute(u32, bool),
     Boost(Plan),
+    Stop,
 }
 struct Request {
     mic: bool,
     id: String,
     action: Change,
 }
-struct Boost(Arc<AtomicU32>);
+struct Boost {
+    pct: Arc<AtomicU32>,
+    failed: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
 impl Drop for Boost {
     fn drop(&mut self) {
-        self.0.store(0, SeqCst)
+        self.pct.store(0, SeqCst);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
-
-fn extra_sample(sample: f32, pct: u32) -> f32 {
-    let gain = pct.saturating_sub(100).min(100) as f32 / 100.;
-    if !sample.is_finite() {
-        return 0.;
-    }
-    (sample * gain).clamp(-0.96, 0.96)
+struct WorkerGuard {
+    live: Arc<AtomicBool>,
 }
-// Process loopback supplies only the additional signal above Windows unity.
-// No audio is stored. Stop on mute, routing changes or a lost source.
-fn reinforce(pid: u32, device: &str, gain: &AtomicU32) -> Res<()> {
-    use wasapi::AudioClient;
-    let _com = Apartment::open()?;
+impl WorkerGuard {
+    fn new(live: Arc<AtomicBool>) -> Self {
+        live.store(true, SeqCst);
+        Self { live }
+    }
+}
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        self.live.store(false, SeqCst);
+    }
+}
+// Every boosted session is registered for volume/mute/state notifications.
+// Callbacks can arrive on any audio-service thread, so they only set a flag
+// that the DSP loop polls between wait and packet processing.
+#[implement(IAudioSessionEvents)]
+struct HushEvents {
+    trip: Arc<AtomicBool>,
+}
+impl IAudioSessionEvents_Impl for HushEvents_Impl {
+    fn OnDisplayNameChanged(
+        &self,
+        _newdisplayname: &PCWSTR,
+        _eventcontext: *const GUID,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn OnIconPathChanged(
+        &self,
+        _newiconpath: &PCWSTR,
+        _eventcontext: *const GUID,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn OnSimpleVolumeChanged(
+        &self,
+        newvolume: f32,
+        newmute: BOOL,
+        _eventcontext: *const GUID,
+    ) -> windows::core::Result<()> {
+        if newmute.as_bool() || !is_hush(newvolume) {
+            self.trip.store(true, SeqCst);
+        }
+        Ok(())
+    }
+    fn OnChannelVolumeChanged(
+        &self,
+        _channelcount: u32,
+        _newchannelvolumearray: *const f32,
+        _changedchannel: u32,
+        _eventcontext: *const GUID,
+    ) -> windows::core::Result<()> {
+        self.trip.store(true, SeqCst);
+        Ok(())
+    }
+    fn OnGroupingParamChanged(
+        &self,
+        _newgroupingparam: *const GUID,
+        _eventcontext: *const GUID,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn OnStateChanged(&self, newstate: AudioSessionState) -> windows::core::Result<()> {
+        if newstate == AudioSessionStateExpired {
+            self.trip.store(true, SeqCst);
+        }
+        Ok(())
+    }
+    fn OnSessionDisconnected(
+        &self,
+        _disconnectreason: AudioSessionDisconnectReason,
+    ) -> windows::core::Result<()> {
+        self.trip.store(true, SeqCst);
+        Ok(())
+    }
+}
+struct SessionEvents {
+    trip: Arc<AtomicBool>,
+    sink: IAudioSessionEvents,
+    controls: HashMap<String, IAudioSessionControl2>,
+}
+impl SessionEvents {
+    fn new() -> Self {
+        let trip = Arc::new(AtomicBool::new(false));
+        let sink: IAudioSessionEvents = HushEvents {
+            trip: trip.clone(),
+        }
+        .into();
+        Self {
+            trip,
+            sink,
+            controls: HashMap::new(),
+        }
+    }
+    fn register(&mut self, key: &str, info: &IAudioSessionControl2) -> Res<()> {
+        if self.controls.contains_key(key) {
+            return Ok(());
+        }
+        let control = info.clone();
+        unsafe { control.RegisterAudioSessionNotification(&self.sink)? };
+        self.controls.insert(key.to_owned(), control);
+        Ok(())
+    }
+    fn keep(&mut self, present: &std::collections::HashSet<String>) {
+        let stale: Vec<String> = self
+            .controls
+            .keys()
+            .filter(|key| !present.contains(*key))
+            .cloned()
+            .collect();
+        for key in stale {
+            if let Some(control) = self.controls.remove(&key) {
+                let _ = unsafe { control.UnregisterAudioSessionNotification(&self.sink) };
+            }
+        }
+    }
+    fn clear(&mut self) {
+        for (_, control) in self.controls.drain() {
+            let _ = unsafe { control.UnregisterAudioSessionNotification(&self.sink) };
+        }
+    }
+}
+impl Drop for SessionEvents {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+fn raw_gate_ok(sample: f32) -> bool {
+    sample.is_finite() && sample.abs() <= HUSH_GATE
+}
+fn post_gate_ok(sample: f32) -> bool {
+    sample.is_finite() && sample.abs() <= POST_GATE
+}
+struct RenderGuard<'a> {
+    client: &'a wasapi::AudioClient,
+    active: bool,
+}
+impl<'a> RenderGuard<'a> {
+    fn new(client: &'a wasapi::AudioClient) -> Self {
+        Self {
+            client,
+            active: false,
+        }
+    }
+    fn ensure(&mut self) -> Res<()> {
+        if !self.active {
+            self.client.start_stream()?;
+            self.active = true;
+        }
+        Ok(())
+    }
+}
+impl Drop for RenderGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = self.client.stop_stream();
+        }
+    }
+}
+fn makeup_sample(raw: f32, gain: f32) -> f32 {
+    if raw_gate_ok(raw) && gain.is_finite() {
+        raw * gain
+    } else {
+        0.
+    }
+}
+fn frame_peak(frame: &[f32]) -> f32 {
+    frame.iter().fold(0.0f32, |peak, &s| {
+        if s.is_finite() {
+            peak.max(s.abs())
+        } else {
+            f32::INFINITY
+        }
+    })
+}
+fn limiter_target(peak: f32) -> f32 {
+    if !peak.is_finite() || peak <= CEILING {
+        1.0
+    } else {
+        CEILING / peak
+    }
+}
+struct Limiter {
+    channels: usize,
+    lookahead: usize,
+    release: f32,
+    window: std::collections::VecDeque<(u64, f32)>,
+    delay: std::collections::VecDeque<f32>,
+    gain: f32,
+    index: u64,
+}
+impl Limiter {
+    fn new(channels: usize, rate: f32) -> Self {
+        let lookahead = ((rate * LOOKAHEAD_S).round() as usize).max(1);
+        Self {
+            channels,
+            lookahead,
+            release: (-1.0 / (rate * RELEASE_S).max(1.0)).exp(),
+            window: std::collections::VecDeque::with_capacity(lookahead + 1),
+            delay: std::collections::VecDeque::with_capacity((lookahead + 1) * channels),
+            gain: 1.0,
+            index: 0,
+        }
+    }
+    // Every delayed frame is emitted only after its whole lookahead window is
+    // known, so the attack reaches the required gain without overshoot.
+    fn process(&mut self, block: &mut [f32]) {
+        let frames = block.len() / self.channels;
+        for i in 0..frames {
+            let start = i * self.channels;
+            let target = limiter_target(frame_peak(&block[start..start + self.channels]));
+            while self.window.back().is_some_and(|(_, v)| *v >= target) {
+                self.window.pop_back();
+            }
+            self.window.push_back((self.index, target));
+            let oldest = self.index.saturating_sub(self.lookahead as u64);
+            while self.window.front().is_some_and(|(i, _)| *i < oldest) {
+                self.window.pop_front();
+            }
+            let window_min = self.window.front().map_or(1.0, |(_, v)| *v);
+            for c in 0..self.channels {
+                self.delay.push_back(block[start + c]);
+            }
+            if self.delay.len() > self.lookahead * self.channels {
+                self.gain = if window_min < self.gain {
+                    window_min
+                } else {
+                    (1.0 - (1.0 - self.gain) * self.release).min(window_min)
+                };
+                for c in 0..self.channels {
+                    let x = self
+                        .delay
+                        .pop_front()
+                        .unwrap_or(0.0)
+                        * self.gain;
+                    block[start + c] = if x.is_finite() {
+                        x.clamp(-CEILING, CEILING)
+                    } else {
+                        0.0
+                    };
+                }
+            } else {
+                for c in 0..self.channels {
+                    block[start + c] = 0.0;
+                }
+            }
+            self.index += 1;
+        }
+    }
+}
+struct HushCapture {
+    client: wasapi::AudioClient,
+    capture: wasapi::AudioCaptureClient,
+    event: wasapi::Handle,
+    format: wasapi::WaveFormat,
+    channels: usize,
+    rate: f32,
+}
+impl HushCapture {
+    fn open(pid: u32) -> Res<Self> {
+        use wasapi::{AudioClient, SampleType, StreamMode, WaveFormat};
+        let mut client = AudioClient::new_application_loopback_client(pid, true)?;
+        let format = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
+        client.initialize_client(
+            &format,
+            Direction::Capture,
+            StreamMode::EventsShared {
+                autoconvert: false,
+                buffer_duration_hns: 200_000,
+            },
+            None,
+        )?;
+        let event = client.set_get_eventhandle()?;
+        let capture = client.get_audiocaptureclient()?;
+        client.start_stream()?;
+        let channels = format.get_nchannels() as usize;
+        let rate = format.get_samplespersec() as f32;
+        Ok(Self {
+            client,
+            capture,
+            event,
+            format,
+            channels,
+            rate,
+        })
+    }
+    fn byte_rate(&self) -> usize {
+        self.format.get_blockalign() as usize
+    }
+}
+impl Drop for HushCapture {
+    fn drop(&mut self) {
+        let _ = self.client.stop_stream();
+    }
+}
+fn watch_sessions(
+    device: &str,
+    root: u32,
+    saved: &Mutex<HashMap<String, f32>>,
+    owned: &mut std::collections::HashSet<String>,
+    events: &mut SessionEvents,
+) -> Res<bool> {
+    let procs = processes();
     let api = DeviceEnumerator::new()?;
     let d = api.get_device(device)?;
-    let watch: Vec<_> = sessions(&d)?.into_iter().filter(|s| s.pid == pid).collect();
-    if watch.is_empty() {
+    let live = sessions(&d)?;
+    let mut any = false;
+    let mut active = false;
+    let mut present = std::collections::HashSet::<String>::new();
+    for s in live {
+        if s.pid != root && !contains_process(&procs, root, s.pid) {
+            continue;
+        }
+        let id = unsafe { session_id(&s.info) };
+        let key = id
+            .clone()
+            .or_else(|| unsafe { session_instance_id(&s.info) });
+        let volume = unsafe { s.volume.GetMasterVolume() };
+        let mute = unsafe { s.volume.GetMute() };
+        let state = unsafe { s.info.GetState() };
+        let (Ok(volume), Ok(mute), Ok(state)) = (volume, mute, state) else {
+            if key.as_ref().is_some_and(|k| owned.contains(k)) {
+                return Ok(false);
+            }
+            continue;
+        };
+        let is_owned = key.as_ref().is_some_and(|k| owned.contains(k));
+        if is_owned {
+            if !is_hush(volume) || mute.as_bool() {
+                return Ok(false);
+            }
+            if let Some(key) = key.as_ref() {
+                events.register(key, &s.info)?;
+                present.insert(key.clone());
+            }
+        } else {
+            // A session created after the boost started (or the initial tree
+            // on the first watch) joins the hush with its own saved volume.
+            snapshot_saved(saved, &s, 1.0);
+            if !is_hush(volume) {
+                unsafe { s.volume.SetMasterVolume(HUSH, std::ptr::null())? };
+            }
+            if !mute.as_bool()
+                && let Some(key) = key
+            {
+                events.register(&key, &s.info)?;
+                present.insert(key.clone());
+                owned.insert(key);
+            } else if !is_hush(volume) || mute.as_bool() {
+                // A pre-existing muted or unreadable session cannot be
+                // safely owned; stop rather than leave a hidden passive copy.
+                return Ok(false);
+            }
+        }
+        any = true;
+        active |= state == AudioSessionStateActive;
+    }
+    events.keep(&present);
+    Ok(any && active)
+}
+fn read_packet(
+    cap: &HushCapture,
+    packet: &mut std::collections::VecDeque<u8>,
+    samples: &mut Vec<f32>,
+) -> Res<bool> {
+    packet.clear();
+    let _ = cap.capture.read_from_device_to_deque(packet)?;
+    let block = cap.byte_rate();
+    samples.clear();
+    let bytes = packet.make_contiguous();
+    let aligned = bytes.len() / block * block;
+    for frame in bytes[..aligned].chunks_exact(4) {
+        let value = f32::from_le_bytes(frame.try_into().unwrap());
+        samples.push(value);
+    }
+    Ok(!samples.is_empty())
+}
+fn hush_transport(
+    pid: u32,
+    device: &str,
+    pct: &AtomicU32,
+    failed: &AtomicBool,
+    saved: &Mutex<HashMap<String, f32>>,
+    cap: &HushCapture,
+    output: &wasapi::AudioClient,
+    writer: &wasapi::AudioRenderClient,
+) -> Res<()> {
+    let mut limiter = Limiter::new(cap.channels, cap.rate);
+    let mut makeup = 0.0f32;
+    let mut queue: std::collections::VecDeque<u8> =
+        std::collections::VecDeque::with_capacity(1920 * cap.byte_rate());
+    let mut owned = std::collections::HashSet::<String>::new();
+    let mut events = SessionEvents::new();
+    let mut render = RenderGuard::new(output);
+    let mut checked = Instant::now();
+    let mut samples = Vec::<f32>::new();
+    let mut packet = std::collections::VecDeque::<u8>::new();
+    let mut block = Vec::<f32>::new();
+    let settle_start = Instant::now();
+    let mut quiet_since = Instant::now();
+    let mut clean_since: Option<Instant> = None;
+    // Wait for the hush to take effect. Pre-hush packets may still contain the
+    // original signal and are never rendered.
+    while pct.load(SeqCst) > 100 {
+        if events.trip.swap(false, SeqCst) {
+            pct.store(0, SeqCst);
+            return Ok(());
+        }
+        if checked.elapsed() >= Duration::from_millis(150) {
+            checked = Instant::now();
+            if !watch_sessions(device, pid, saved, &mut owned, &mut events)? {
+                pct.store(0, SeqCst);
+                return Ok(());
+            }
+            if events.trip.swap(false, SeqCst) {
+                pct.store(0, SeqCst);
+                return Ok(());
+            }
+        }
+        let _ = cap.event.wait_for_event(20);
+        let mut any = false;
+        let mut gate = true;
+        while cap.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
+            if read_packet(cap, &mut packet, &mut samples)? {
+                any = true;
+                gate &= samples.iter().all(|&s| raw_gate_ok(s));
+            }
+        }
+        if any {
+            quiet_since = Instant::now();
+            if gate {
+                clean_since.get_or_insert_with(Instant::now);
+            } else {
+                clean_since = None;
+            }
+        }
+        if clean_since.is_some_and(|t| t.elapsed() >= SETTLE_CLEAN)
+            || (clean_since.is_none() && quiet_since.elapsed() >= SETTLE_QUIET)
+        {
+            break;
+        }
+        if settle_start.elapsed() >= SETTLE_MAX {
+            if pct.load(SeqCst) > 100 {
+                failed.store(true, SeqCst);
+                pct.store(1, SeqCst);
+            }
+            return Ok(());
+        }
+    }
+    if pct.load(SeqCst) <= 100 {
         return Ok(());
     }
-    let input = AudioClient::new_application_loopback_client(pid, true)?;
-    relay(input, &d, Source::Process(&watch, gain))
+    let mut last_poll = Instant::now();
+    while pct.load(SeqCst) > 100 {
+        if events.trip.swap(false, SeqCst) {
+            pct.store(0, SeqCst);
+            return Ok(());
+        }
+        if checked.elapsed() >= Duration::from_millis(100) {
+            checked = Instant::now();
+            if !watch_sessions(device, pid, saved, &mut owned, &mut events)? {
+                pct.store(0, SeqCst);
+                return Ok(());
+            }
+            if events.trip.swap(false, SeqCst) {
+                pct.store(0, SeqCst);
+                return Ok(());
+            }
+        }
+        let _ = cap.event.wait_for_event(20);
+        while cap.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
+            if !read_packet(cap, &mut packet, &mut samples)? {
+                continue;
+            }
+            if !samples.iter().all(|&s| raw_gate_ok(s)) {
+                failed.store(true, SeqCst);
+                pct.store(1, SeqCst);
+                return Ok(());
+            }
+            let p = pct.load(SeqCst);
+            if p <= 100 {
+                break;
+            }
+            let target = (p as f32 / 100.0).min(2.0) / HUSH_EFFECTIVE;
+            let frames = samples.len() / cap.channels;
+            let alpha = 1.0 - (-(frames as f32 / cap.rate) / MAKEUP_SMOOTH_S).exp();
+            makeup += (target - makeup) * alpha;
+            block.clear();
+            for raw in &samples {
+                block.push(makeup_sample(*raw, makeup));
+            }
+            // Hard post-makeup gate: if anything would exceed +12 dBFS,
+            // silence the stream and stop instead of feeding the limiter.
+            if !block.iter().all(|&s| post_gate_ok(s)) {
+                failed.store(true, SeqCst);
+                pct.store(1, SeqCst);
+                return Ok(());
+            }
+            limiter.process(&mut block);
+            let room = 1920usize.saturating_sub(queue.len() / cap.byte_rate());
+            let n = frames.min(room);
+            for frame in 0..n {
+                for c in 0..cap.channels {
+                    queue.extend(
+                        block[frame * cap.channels + c]
+                            .to_le_bytes()
+                            .iter()
+                            .copied(),
+                    );
+                }
+            }
+            if pct.load(SeqCst) <= 100 {
+                break;
+            }
+            let space = output.get_available_space_in_frames()? as usize * cap.byte_rate();
+            let bytes = queue.len().min(space);
+            if bytes > 0 {
+                render.ensure()?;
+                let chunk = &mut queue.make_contiguous()[..bytes];
+                writer.write_to_device(chunk, None)?;
+                queue.drain(..bytes);
+                last_poll = Instant::now();
+            }
+        }
+        if render.active || queue.len() >= 480 * cap.byte_rate() {
+            let space = output.get_available_space_in_frames()? as usize * cap.byte_rate();
+            let bytes = queue.len().min(space);
+            if bytes > 0 {
+                render.ensure()?;
+                let chunk = &mut queue.make_contiguous()[..bytes];
+                writer.write_to_device(chunk, None)?;
+                queue.drain(..bytes);
+                last_poll = Instant::now();
+            }
+        }
+        let _ = last_poll;
+    }
+    Ok(())
 }
-
+fn hush_boost(
+    pid: u32,
+    device: String,
+    pct: Arc<AtomicU32>,
+    failed: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
+    saved: Arc<Mutex<HashMap<String, f32>>>,
+) -> Res<thread::JoinHandle<()>> {
+    let (ready_tx, ready_rx) = mpsc::channel::<bool>();
+    let handle = thread::spawn(move || {
+        let Ok(_com) = Apartment::open() else {
+            let _ = ready_tx.send(false);
+            return;
+        };
+        let result = (|| -> Res<(
+            HushCapture,
+            wasapi::AudioClient,
+            wasapi::AudioRenderClient,
+        )> {
+            let api = DeviceEnumerator::new()?;
+            let d = api.get_device(&device)?;
+            let cap = HushCapture::open(pid)?;
+            let mut output = d.get_iaudioclient()?;
+            output.initialize_client(
+                &cap.format,
+                Direction::Render,
+                wasapi::StreamMode::PollingShared {
+                    autoconvert: true,
+                    buffer_duration_hns: 400_000,
+                },
+                None,
+            )?;
+            let writer = output.get_audiorenderclient()?;
+            Ok((cap, output, writer))
+        })();
+        match result {
+            Ok((cap, output, writer)) => {
+                let guard = WorkerGuard::new(live.clone());
+                if ready_tx.send(true).is_err() {
+                    return;
+                }
+                let res = hush_transport(
+                    pid,
+                    &device,
+                    &pct,
+                    &failed,
+                    &saved,
+                    &cap,
+                    &output,
+                    &writer,
+                );
+                if res.is_err() && pct.load(SeqCst) > 100 {
+                    failed.store(true, SeqCst);
+                    pct.store(1, SeqCst);
+                }
+                drop(guard);
+            }
+            Err(_) => {
+                let _ = ready_tx.send(false);
+            }
+        }
+    });
+    match ready_rx.recv_timeout(Duration::from_secs(3)) {
+        Ok(true) => Ok(handle),
+        _ => {
+            let _ = handle.join();
+            Err("hush".into())
+        }
+    }
+}
 struct Monitor {
     live: Arc<AtomicBool>,
     volume: Arc<AtomicU32>,
@@ -313,29 +1001,32 @@ fn listen(mic: &str, output: &str, source: Source) -> Res<()> {
     relay(input.get_iaudioclient()?, &d, source)
 }
 enum Source<'a> {
-    Process(&'a [Session], &'a AtomicU32),
     Microphone(&'a AtomicBool, &'a AtomicU32, &'a AtomicU32, sound::MicGain),
 }
 impl Source<'_> {
     fn running(&self) -> bool {
         match self {
-            Self::Process(_, n) => n.load(SeqCst) > 100,
             Self::Microphone(live, _, _, _) => live.load(SeqCst),
         }
     }
     fn mix(&self, chunk: &mut [u8]) {
         let (pct, meter, boost) = match self {
-            Self::Process(_, n) => (n.load(SeqCst), None, None),
             Self::Microphone(_, n, peak, extra) => {
                 (n.load(SeqCst).min(100) + 100, Some(peak), Some(extra))
             }
         };
+        let gain = pct.saturating_sub(100).min(100) as f32 / 100.;
         let mut max = 0.0f32;
         for s in chunk.chunks_exact_mut(4) {
             let x = f32::from_le_bytes(s[..].try_into().unwrap());
             let x = boost.map_or(x, |b| b.sample(x));
             max = max.max(x.abs());
-            s.copy_from_slice(&extra_sample(x, pct).to_le_bytes());
+            let y = if x.is_finite() {
+                (x * gain).clamp(-0.96, 0.96)
+            } else {
+                0.
+            };
+            s.copy_from_slice(&y.to_le_bytes());
         }
         if let Some(peak) = meter {
             peak.fetch_max(percent(max), SeqCst);
@@ -371,27 +1062,9 @@ fn relay(mut input: wasapi::AudioClient, d: &Device, source: Source) -> Res<()> 
     )?;
     let writer = output.get_audiorenderclient()?;
     let mut queue = std::collections::VecDeque::with_capacity(4800 * 8);
-    let mut checked = Instant::now() - Duration::from_secs(1);
     let mut started = false;
     input.start_stream()?;
     while source.running() {
-        if let Source::Process(watch, _) = &source
-            && checked.elapsed() >= Duration::from_millis(100)
-        {
-            let mut active = false;
-            for s in *watch {
-                unsafe {
-                    if s.volume.GetMute()?.as_bool() || s.volume.GetMasterVolume()? < 0.999 {
-                        return Ok(());
-                    }
-                    active |= s.info.GetState()? == AudioSessionStateActive;
-                }
-            }
-            if !active {
-                break;
-            }
-            checked = Instant::now();
-        }
         let _ = event.wait_for_event(40);
         while reader.get_next_packet_size()?.unwrap_or(0) > 0 {
             let old = queue.len();
@@ -400,7 +1073,6 @@ fn relay(mut input: wasapi::AudioClient, d: &Device, source: Source) -> Res<()> 
                 break;
             }
         }
-        // Bound latency when the audio engine stalls.
         let drop_bytes = queue.len().saturating_sub(1920 * 8);
         queue.drain(..drop_bytes);
         let bytes = queue
@@ -427,13 +1099,170 @@ fn relay(mut input: wasapi::AudioClient, d: &Device, source: Source) -> Res<()> 
     }
     Ok(())
 }
-
-#[derive(Default)]
 struct Engine {
     boosts: HashMap<u32, Boost>,
     out: String,
+    saved: Arc<Mutex<HashMap<String, f32>>>,
+}
+impl Default for Engine {
+    fn default() -> Self {
+        let saved: HashMap<String, f32> = read("hush");
+        let saved = saved
+            .into_iter()
+            .filter(|(_, v)| v.is_finite() && (0.0..=1.0).contains(v))
+            .collect();
+        Self {
+            boosts: HashMap::new(),
+            out: String::new(),
+            saved: Arc::new(Mutex::new(saved)),
+        }
+    }
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
 }
 impl Engine {
+    fn shutdown(&mut self) {
+        if self.out.is_empty() {
+            self.boosts.clear();
+            return;
+        }
+        if let Ok(api) = DeviceEnumerator::new()
+            && let Ok(device) = api.get_device(&self.out)
+        {
+            self.release_all(&device);
+        }
+        self.boosts.clear();
+    }
+    fn stop_owner(
+        &mut self,
+        device: &Device,
+        procs: &HashMap<u32, (String, u32)>,
+        owner: u32,
+    ) {
+        if let Some(boost) = self.boosts.remove(&owner) {
+            drop(boost);
+        }
+        let _ = restore_tree(device, owner, procs, &self.saved);
+    }
+    fn stop_containing(
+        &mut self,
+        device: &Device,
+        procs: &HashMap<u32, (String, u32)>,
+        pid: u32,
+    ) -> bool {
+        let owner = self
+            .boosts
+            .keys()
+            .copied()
+            .find(|&o| o == pid || contains_process(procs, o, pid));
+        if let Some(owner) = owner {
+            self.stop_owner(device, procs, owner);
+            true
+        } else {
+            false
+        }
+    }
+    fn release_all(&mut self, device: &Device) {
+        let procs = processes();
+        let owners: Vec<u32> = self.boosts.keys().copied().collect();
+        for owner in owners {
+            self.stop_owner(device, &procs, owner);
+        }
+    }
+    fn recover(
+        &mut self,
+        live: &[Session],
+        procs: &HashMap<u32, (String, u32)>,
+    ) -> Res<()> {
+        let owners: Vec<u32> = self.boosts.keys().copied().collect();
+        let mut guard = self.saved.lock().unwrap();
+        let mut touched = false;
+        for s in live {
+            let in_boost = owners
+                .iter()
+                .any(|&o| o == s.pid || contains_process(procs, o, s.pid));
+            if in_boost {
+                continue;
+            }
+            let stable = unsafe { session_id(&s.info) };
+            let instance = unsafe { session_instance_id(&s.info) };
+            let volume = unsafe { s.volume.GetMasterVolume()? };
+            if is_hush(volume) {
+                let target = stable
+                    .as_ref()
+                    .and_then(|k| guard.get(k).copied())
+                    .or_else(|| instance.as_ref().and_then(|k| guard.get(k).copied()))
+                    .unwrap_or(1.0);
+                let target = if target.is_finite() {
+                    target.clamp(0., 1.)
+                } else {
+                    1.0
+                };
+                unsafe { s.volume.SetMasterVolume(target, std::ptr::null())? };
+                touched = true;
+            }
+            for key in [stable, instance].into_iter().flatten() {
+                if guard.remove(&key).is_some() {
+                    touched = true;
+                }
+            }
+        }
+        if touched {
+            persist_saved(&guard);
+        }
+        Ok(())
+    }
+    fn start_boost(
+        &mut self,
+        device: &Device,
+        procs: &HashMap<u32, (String, u32)>,
+        live: &[Session],
+        pid: u32,
+        n: u32,
+    ) -> Res<()> {
+        for s in live {
+            if s.pid == pid || contains_process(procs, pid, s.pid) {
+                snapshot_saved(&self.saved, s, 1.0);
+                unsafe {
+                    let volume = s.volume.GetMasterVolume()?;
+                    if !is_hush(volume) {
+                        s.volume.SetMasterVolume(HUSH, std::ptr::null())?;
+                    }
+                }
+            }
+        }
+        let pct = Arc::new(AtomicU32::new(n.clamp(101, 200)));
+        let failed = Arc::new(AtomicBool::new(false));
+        let live_flag = Arc::new(AtomicBool::new(false));
+        match hush_boost(
+            pid,
+            self.out.clone(),
+            pct.clone(),
+            failed.clone(),
+            live_flag.clone(),
+            self.saved.clone(),
+        ) {
+            Ok(worker) => {
+                self.boosts.insert(
+                    pid,
+                    Boost {
+                        pct,
+                        failed,
+                        live: live_flag,
+                        worker: Some(worker),
+                    },
+                );
+                Ok(())
+            }
+            Err(_) => {
+                let _ = restore_tree(device, pid, procs, &self.saved);
+                Err("boost".into())
+            }
+        }
+    }
     fn refresh(&mut self, q: Request) -> Res<View> {
         let api = DeviceEnumerator::new()?;
         let dir = if q.mic {
@@ -519,46 +1348,80 @@ impl Engine {
             return Ok(v);
         }
         if self.out != v.id {
+            if !self.out.is_empty()
+                && let Ok(old) = api.get_device(&self.out)
+            {
+                self.release_all(&old);
+            }
             self.boosts.clear();
             self.out = v.id.clone();
         }
-        let failed = self.boosts.values().any(|b| b.0.load(SeqCst) == 1);
-        self.boosts.retain(|_, b| b.0.load(SeqCst) > 100);
         let map = processes();
         let live = sessions(&device)?;
+        self.recover(&live, &map)?;
+        let mut failed = false;
+        let dead: Vec<(u32, bool)> = self
+            .boosts
+            .iter()
+            .filter_map(|(pid, b)| {
+                let pct = b.pct.load(SeqCst);
+                let stopped = pct == 0;
+                let crashed = pct != 0 && !b.live.load(SeqCst);
+                (stopped || crashed).then_some((*pid, b.failed.load(SeqCst) || crashed))
+            })
+            .collect();
+        for (pid, bad) in dead {
+            failed |= bad;
+            self.stop_owner(&device, &map, pid);
+        }
         for s in &live {
             let pid = s.pid;
             let name = map
                 .get(&pid)
                 .map(|p| p.0.clone())
                 .unwrap_or_else(|| format!("PID {pid}"));
-            let target = match q.action {
-                Change::Volume(p, n) if p == pid => Some(n),
-                _ => None,
-            };
             let active = unsafe { s.info.GetState()? == AudioSessionStateActive };
             let can_boost = pid != 0
                 && map.contains_key(&pid)
                 && map.contains_key(&std::process::id())
                 && !contains_process(&map, pid, std::process::id());
             unsafe {
-                if let Some(n) = target {
-                    if n > 100 && !can_boost {
-                        return Err("boost".into());
+                match q.action {
+                    Change::Volume(p, n) if p == pid => {
+                        if n > 100 {
+                            if self.boosts.contains_key(&pid) {
+                                if let Some(b) = self.boosts.get(&pid) {
+                                    b.pct.store(n.clamp(101, 200), SeqCst);
+                                }
+                            } else if self.boosts.keys().any(|other| {
+                                contains_process(&map, *other, pid)
+                                    || contains_process(&map, pid, *other)
+                            }) {
+                                return Err("overlap".into());
+                            } else {
+                                if !can_boost
+                                    || !active
+                                    || s.volume.GetMute()?.as_bool()
+                                {
+                                    return Err("boost".into());
+                                }
+                                self.start_boost(&device, &map, &live, pid, n)?;
+                            }
+                        } else {
+                            self.stop_containing(&device, &map, pid);
+                            s.volume.SetMasterVolume(
+                                n.min(100) as f32 / 100.,
+                                std::ptr::null(),
+                            )?;
+                        }
                     }
-                    if n <= 100 {
-                        self.boosts.remove(&pid);
+                    Change::Mute(p, m) if p == pid => {
+                        if m {
+                            self.stop_containing(&device, &map, pid);
+                        }
+                        s.volume.SetMute(m, std::ptr::null())?;
                     }
-                    s.volume
-                        .SetMasterVolume(n.min(100) as f32 / 100., std::ptr::null())?;
-                }
-                if let Change::Mute(p, m) = q.action
-                    && p == pid
-                {
-                    if m {
-                        self.boosts.remove(&pid);
-                    }
-                    s.volume.SetMute(m, std::ptr::null())?;
+                    _ => {}
                 }
                 let level = percent(s.volume.GetMasterVolume()?);
                 let muted = s.volume.GetMute()?.as_bool();
@@ -578,38 +1441,17 @@ impl Engine {
                 }
             }
         }
-        self.boosts.retain(|pid, _| {
-            v.rows
-                .iter()
-                .any(|r| r.pid == *pid && r.active && !r.muted && r.level == 100)
-        });
         for r in &mut v.rows {
             r.boostable &= r.active && !r.muted;
-            let pid = r.pid;
-            if let Change::Volume(p, n) = q.action
-                && p == pid
-                && n > 100
-                && r.boostable
+            if let Some(b) = self.boosts.get(&r.pid) {
+                r.level = b.pct.load(SeqCst).max(100);
+            } else if self
+                .boosts
+                .keys()
+                .any(|owner| contains_process(&map, *owner, r.pid))
             {
-                if let Some(b) = self.boosts.get(&pid) {
-                    b.0.store(n, SeqCst);
-                } else {
-                    if self.boosts.keys().any(|other| {
-                        contains_process(&map, *other, pid) || contains_process(&map, pid, *other)
-                    }) {
-                        return Err("overlap".into());
-                    }
-                    let gain = Arc::new(AtomicU32::new(n));
-                    let dev = v.id.clone();
-                    self.boosts.insert(pid, Boost(gain.clone()));
-                    thread::spawn(move || {
-                        let err = reinforce(pid, &dev, &gain).is_err();
-                        gain.store(if err { 1 } else { 0 }, SeqCst);
-                    });
-                }
-            }
-            if let Some(b) = self.boosts.get(&pid) {
-                r.level = b.0.load(SeqCst).max(100);
+                // This session is hushed and captured through an ancestor's tree.
+                r.level = 100;
             }
         }
         v.rows.sort_by(|a, b| {
@@ -803,11 +1645,17 @@ pub struct Panel {
     applying: bool,
     tx: Option<mpsc::Sender<Request>>,
     rx: Option<mpsc::Receiver<(bool, std::result::Result<View, String>)>>,
+    worker: Option<thread::JoinHandle<()>>,
     views: [View; 2],
     last: [Option<Instant>; 2],
     pending: [bool; 2],
     errors: [String; 2],
     only_active: bool,
+}
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
 }
 impl Panel {
     pub fn tab(&self) -> usize {
@@ -817,16 +1665,32 @@ impl Panel {
         self.playback = Playback::default();
         self.draft = None;
     }
+    pub fn shutdown(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Request {
+                mic: false,
+                id: String::new(),
+                action: Change::Stop,
+            });
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        self.rx = None;
+    }
     fn send(&mut self, mic: bool, id: String, action: Change) {
         if self.tx.is_none() {
             let (tx, rx) = mpsc::channel::<Request>();
             let (result, read) = mpsc::channel();
             self.tx = Some(tx);
             self.rx = Some(read);
-            thread::spawn(move || {
+            self.worker = Some(thread::spawn(move || {
                 let com = Apartment::open();
                 let mut engine = Engine::default();
                 while let Ok(q) = rx.recv() {
+                    if matches!(q.action, Change::Stop) {
+                        break;
+                    }
                     let mic = q.mic;
                     let data = if com.is_ok() {
                         engine.refresh(q).map_err(|e| e.to_string())
@@ -837,7 +1701,7 @@ impl Panel {
                         break;
                     }
                 }
-            });
+            }));
         }
         let i = mic as usize;
         if !matches!(action, Change::Read) {
@@ -1272,8 +2136,8 @@ impl App {
             controls::hint(
                 ui,
                 t(
-                    "Bílá čárka značí 100 %. Dvojklik vrátí 100 %. Nad limit QUANT přimíchá zvuk aktivního procesu a jeho podprocesů. Může vzniknout krátká ozvěna. Ztlumení nebo změna výstupu zesílení vypne.",
-                    "The white mark is 100%. Double-click to reset. Boost adds audio from the active process and its children and may cause a short echo. Muting or switching outputs stops it.",
+                    "Bílá čárka značí 100 %. Dvojklik vrátí 100 %. Nad limit QUANT převezme zvuk aktivního procesu a jeho podprocesů, zesílí ho a ohlídá. Ztlumení, změna výstupu nebo ruční zásah hlasitosti zesílení vypne.",
+                    "The white mark is 100%. Double-click to reset. Above it QUANT takes over the active process tree's audio, amplifies it and keeps it limited. Muting, switching outputs or changing the volume stops the boost.",
                 ),
             );
         }
@@ -1289,13 +2153,60 @@ impl App {
 }
 
 #[test]
-fn gain_bounds() {
-    assert_eq!(extra_sample(0.5, 100), 0.);
-    assert_eq!(extra_sample(0.5, 150), 0.25);
-    assert_eq!(extra_sample(-0.2, 200), -0.2);
-    assert_eq!(extra_sample(f32::NAN, 200), 0.);
-    assert_eq!(extra_sample(2., 200), 0.96);
+fn hush_gate_and_makeup() {
+    assert!(raw_gate_ok(1e-6));
+    assert!(raw_gate_ok(-HUSH_GATE));
+    assert!(!raw_gate_ok(HUSH_GATE * 1.01));
+    assert!(!raw_gate_ok(f32::INFINITY));
+    assert!(!raw_gate_ok(f32::NAN));
+    assert_eq!(makeup_sample(1e-6, 1e6), 1.0);
+    assert_eq!(makeup_sample(0.5, 1e6), 0.0);
+    assert_eq!(makeup_sample(-1e-6, f32::NAN), 0.0);
+    assert_eq!(makeup_sample(-1e-6, 2.0), -2e-6);
     assert_eq!(percent(0.42), 42);
+}
+#[test]
+fn post_gate_and_volume_event() {
+    assert!(post_gate_ok(POST_GATE));
+    assert!(!post_gate_ok(POST_GATE + 0.01));
+    assert!(!post_gate_ok(f32::INFINITY));
+    assert!(!post_gate_ok(f32::NAN));
+    let trip = Arc::new(AtomicBool::new(false));
+    let events: IAudioSessionEvents = HushEvents { trip: trip.clone() }.into();
+    unsafe {
+        events
+            .OnSimpleVolumeChanged(HUSH, false, std::ptr::null())
+            .unwrap();
+    }
+    assert!(!trip.load(SeqCst));
+    unsafe {
+        events
+            .OnSimpleVolumeChanged(1.0, false, std::ptr::null())
+            .unwrap();
+    }
+    assert!(trip.load(SeqCst));
+    trip.store(false, SeqCst);
+    unsafe {
+        events
+            .OnSimpleVolumeChanged(HUSH, true, std::ptr::null())
+            .unwrap();
+    }
+    assert!(trip.load(SeqCst));
+}
+#[test]
+fn limiter_holds_ceiling_and_releases() {
+    let mut limiter = Limiter::new(2, 48_000.);
+    let frames = 4_800;
+    let mut block = vec![2.0f32; frames * 2];
+    limiter.process(&mut block);
+    let lookahead = limiter.lookahead;
+    assert!(block[..lookahead * 2].iter().all(|&s| s == 0.0));
+    assert!(block.iter().all(|&s| s.abs() <= CEILING + 1e-6));
+    assert!((block[frames * 2 - 1].abs() - CEILING).abs() < 1e-4);
+    let mut soft = vec![0.5f32; frames * 2];
+    limiter.process(&mut soft);
+    let tail = soft[frames * 2 - 1];
+    assert!(tail > 0.34 && tail <= 0.5 + 1e-6);
 }
 
 #[cfg(test)]

@@ -858,6 +858,7 @@ impl eframe::App for App {
         self.connect.stop();
         self.phone.stop();
         self.mixer.stop_listening();
+        self.mixer.shutdown();
         self.a.quit.store(true, SeqCst);
         clicker::click_stop();
         cover::hide();
