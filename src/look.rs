@@ -28,6 +28,7 @@ pub struct Settings {
     pub opacity: u8,
     /// Liquid glass: a frosted backdrop behind a see-through background.
     pub glass: bool,
+    pub glass_density: u8,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -41,6 +42,7 @@ impl Default for Settings {
             corner: 0,
             opacity: 91,
             glass: false,
+            glass_density: 0,
         }
     }
 }
@@ -54,7 +56,7 @@ pub fn apply(ctx: &Context, s: &Settings, hwnd: isize) {
     // Only a window created as transparent can show the backdrop.
     let on = s.glass && glass::READY.load(SeqCst);
     layout::set_glass(on);
-    glass::attach(hwnd, on);
+    glass::attach(hwnd, on, s.glass_density);
     let time = if system_motion() {
         layout::MOTION * s.motion.min(300) as f32 / 100.
     } else {
@@ -268,6 +270,9 @@ impl App {
             false,
         ) {
             look.glass = glass;
+        }
+        if look.glass {
+            number(ui, t("Hustota skla (%)", "Glass tint (%)"), &mut look.glass_density, 0, 100);
         }
         ui.add_space(8.);
         if layout::action_cell(ui, t("Výchozí vzhled", "Reset look"), false) {

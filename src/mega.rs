@@ -235,47 +235,116 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
     c.arg(if ext == "pdf" { &temp } else { &dest });
     run(c, dir, cancel)?;
     if ext == "pdf" {
-        pdf(&temp, &dest).map_err(err)?;
+        pdf(&[temp], &dest, "a4", "auto", cancel).map_err(err)?;
     }
     Ok(dest)
 }
 
-// Single JPEG page, scaled to fit an A4 sheet without changing the aspect ratio.
-fn pdf(jpg: &Path, dest: &Path) -> std::io::Result<()> {
-    let (w, h) = image::image_dimensions(jpg).map_err(std::io::Error::other)?;
-    let (pw, ph) = if w > h { (842, 595) } else { (595, 842) };
-    let scale = (pw as f64 / w as f64).min(ph as f64 / h as f64);
-    let (x, y) = (w as f64 * scale, h as f64 * scale);
-    let ops = format!(
-        "q {x:.4} 0 0 {y:.4} {:.4} {:.4} cm /Photo Do Q\n",
-        (pw as f64 - x) / 2.,
-        (ph as f64 - y) / 2.
-    );
+/// Stage every input before publishing so a failed page cannot leave a partial PDF.
+pub fn images_to_pdf(
+    sources: &[String], quality: &str, paper: &str, orientation: &str,
+    output: &Path, cancel: &AtomicBool,
+) -> Result<PathBuf> {
+    let first = sources.first().ok_or("paper-wrong")?;
+    let docs = output.join(crate::engine::subfolder("image.pdf"));
+    fs::create_dir_all(&docs).map_err(err)?;
+    let temp = tempfile::tempdir_in(&docs).map_err(err)?;
+    let mut pages = Vec::new();
+    for (i, source) in sources.iter().enumerate() {
+        crate::engine::check(cancel)?;
+        let path = Path::new(source);
+        if !path.is_absolute() || !path.is_file() {
+            return Err("paper-wrong".into());
+        }
+        let job = Job { kind: "mega".into(), source: source.clone(), option: format!("jpg:{quality}") };
+        pages.push(convert(&job, temp.path(), &i.to_string(), cancel)?);
+    }
+    let stem: String = Path::new(first).file_stem().unwrap_or_default()
+        .to_string_lossy().chars().take(80).collect();
+    let dest = temp.path().join(format!("{stem} - QUANT.pdf"));
+    pdf(&pages, &dest, paper, orientation, cancel).map_err(err)?;
+    crate::engine::check(cancel)?;
+    crate::engine::publish(&dest, &docs)
+}
+
+fn pdf(pages: &[PathBuf], dest: &Path, paper: &str, orientation: &str, cancel: &AtomicBool) -> std::io::Result<()> {
     let mut out = fs::File::create_new(dest)?;
-    let mut data = fs::File::open(jpg)?;
-    let mut offsets = vec![];
     out.write_all(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")?;
-    for (i,obj) in [
-    "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".into(),
-    format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw} {ph}] /Resources << /XObject << /Photo 5 0 R >> >> /Contents 4 0 R >>"),
-    format!("<< /Length {} >>\nstream\n{ops}endstream",ops.len()),
-    format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream",data.metadata()?.len())
- ].iter().enumerate(){
-    offsets.push(out.stream_position()?);
-    writeln!(out,"{} 0 obj\n{obj}",i+1)?;
-    if i==4{std::io::copy(&mut data,&mut out)?;writeln!(out,"\nendstream")?;}
-    writeln!(out,"endobj")?;
- }
+    let mut offsets = Vec::new();
+    let mut object = |out: &mut fs::File, body: &str| -> std::io::Result<()> {
+        offsets.push(out.stream_position()?);
+        writeln!(out, "{} 0 obj\n{body}", offsets.len())
+    };
+    object(&mut out, "<< /Type /Catalog /Pages 2 0 R >>\nendobj")?;
+    let kids = (0..pages.len()).map(|i| format!("{} 0 R", 3 + 3*i)).collect::<Vec<_>>().join(" ");
+    object(&mut out, &format!("<< /Type /Pages /Count {} /Kids [{kids}] >>\nendobj", pages.len()))?;
+    for (i, jpg) in pages.iter().enumerate() {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::Error::other("Zrušeno"));
+        }
+        let (w, h) = image::image_dimensions(jpg).map_err(std::io::Error::other)?;
+        let (mut pw, mut ph) = match paper {
+            "letter" => (612., 792.),
+            "image" => {
+                // One point per pixel, capped at the PDF 1.4 maximum page dimension.
+                let k = (14400. / f64::from(w.max(h))).min(1.);
+                (f64::from(w.min(h)) * k, f64::from(w.max(h)) * k)
+            }
+            _ => (595., 842.),
+        };
+        if orientation == "landscape" || (orientation == "auto" && w > h) {
+            std::mem::swap(&mut pw, &mut ph);
+        }
+        let scale = (pw / f64::from(w)).min(ph / f64::from(h));
+        let (x, y) = (f64::from(w) * scale, f64::from(h) * scale);
+        let ops = format!("q {x:.4} 0 0 {y:.4} {:.4} {:.4} cm /Photo Do Q\n", (pw - x)/2., (ph - y)/2.);
+        let content = 4 + 3*i;
+        let photo = content + 1;
+        object(&mut out, &format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw} {ph}] /Resources << /XObject << /Photo {photo} 0 R >> >> /Contents {content} 0 R >>\nendobj"))?;
+        object(&mut out, &format!("<< /Length {} >>\nstream\n{ops}endstream\nendobj", ops.len()))?;
+        let mut data = fs::File::open(jpg)?;
+        object(&mut out, &format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream", data.metadata()?.len()))?;
+        std::io::copy(&mut data, &mut out)?;
+        writeln!(out, "\nendstream\nendobj")?;
+    }
     let start = out.stream_position()?;
-    writeln!(out, "xref\n0 6\n0000000000 65535 f ")?;
+    let count = offsets.len() + 1;
+    writeln!(out, "xref\n0 {count}\n0000000000 65535 f ")?;
     for pos in offsets {
         writeln!(out, "{pos:010} 00000 n ")?;
     }
-    writeln!(
-        out,
-        "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF"
-    )
+    writeln!(out, "trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF")
+}
+
+#[test]
+fn combined_pdf_page_order_and_no_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut inputs = vec![];
+    for (name, w, h) in [("first", 64, 32), ("second", 48, 96)] {
+        let path = dir.path().join(format!("{name}.png"));
+        image::RgbImage::new(w, h).save(&path).unwrap();
+        inputs.push(path.display().to_string());
+    }
+    let stop = AtomicBool::new(false);
+    let export = || images_to_pdf(&inputs, "normal", "letter", "auto", dir.path(), &stop).unwrap();
+    let first = export();
+    assert_ne!(first, export());
+    let bytes = fs::read(&first).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/Count 2 /Kids [3 0 R 6 0 R]"));
+    assert!(text.find("/MediaBox [0 0 792 612]").unwrap() < text.find("/MediaBox [0 0 612 792]").unwrap());
+    #[cfg(windows)]
+    {
+        let pages = crate::engine::process_many(Job {
+            kind: "paper".into(), source: first.display().to_string(), option: "pdf-png".into()
+        }, dir.path(), &stop).unwrap();
+        assert_eq!(pages.len(), 2);
+        let (w, h) = image::image_dimensions(&pages[0]).unwrap();
+        assert!(w > h);
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(images_to_pdf(&inputs, "normal", "a4", "auto", dir.path(), &stop).is_err());
+    assert_eq!(fs::read_dir(dir.path().join("Documents")).unwrap().count(), 2);
 }
 
 #[cfg(test)]

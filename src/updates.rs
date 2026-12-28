@@ -17,9 +17,9 @@ pub struct Panel {
 }
 /// What changed in this version, shown once after the update.
 const NEWS: [(&str, &str); 3] = [
-    ("QUANT je zase vidět na screenshotech a při sdílení obrazovky, i když běží klipy.", "Screenshots and screen shares show QUANT again, even while clips are running."),
-    ("V nahrávkách zůstává QUANT dál schovaný. V uloženém klipu ale může být vidět.", "Recordings still leave QUANT out. A saved clip can now show it."),
-    ("V Nastavení → Obecné najdeš lidi, kteří QUANT tvoří.", "Settings → General lists the people who build QUANT."),
+    ("V Oblíbených si vytvoř složky a pravým tlačítkem do nich zařaď nástroje.", "Create folders in Favorites and right-click tools to organize them."),
+    ("Spoj obrázky do PDF nebo ve Snímku z videa zakryj část záznamu.", "Combine images into a PDF or cover part of a recording in Video frame."),
+    ("Mapa disku umí zobrazit velikost na disku. V nastavení můžeš změnit chování křížku a hustotu skla.", "Disk map can show allocated space. Settings let you change the close button and glass tint."),
 ];
 fn version(s: &str) -> Option<[u32; 3]> {
     let v = s.strip_prefix('v').unwrap_or(s);

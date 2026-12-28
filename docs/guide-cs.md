@@ -1,4 +1,4 @@
-# QUANT 1.24.1
+# QUANT 1.25.0
 
 QUANT je sada 103 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
@@ -56,7 +56,17 @@ U TikTok → MP4 vyber **Bez vodoznaku**, pokud chceš vynechat verze označené
 
 Island, Portal, Deck, Pulse a Pocket jsou dočasně vypnuté.
 
+## Oblíbené, PDF a video
+
+V **Oblíbených** zvol **+ Složka**, zadej název a klikni na **Vytvořit**. Na nástroj klikni pravým tlačítkem a vyber **Složka oblíbených**. Odebráním složky zůstávají nástroje v oblíbených.
+
+Při převodu obrázků do PDF vyber A4, Letter nebo velikost podle obrázku a orientaci stránky. Pro více obrázků zaškrtni **Spojit do jednoho PDF**. Stránky se přidávají v pořadí vybraných souborů. Při zmenšení PDF zvol rozlišení obrázků od 72 do 300 DPI. Nižší hodnota obvykle znamená menší soubor a méně detailů.
+
+V nástroji **Snímek z videa** vyber soubor, klikni na **Zakrýt oblast** a tažením označ až osm míst. Obdélník přesuneš tažením uvnitř, velikost změníš za pravý dolní roh. Výběr platí pro celou délku videa. Citlivé údaje zakryj černou, rozmazání může ponechat čitelný text. **Uložit zakrytou kopii** vytvoří novou MP4 s první zvukovou stopou, pokud je k dispozici. Před sdílením zkontroluj celý výsledek.
+
 ## Mapa disku a Odinstalace
+
+Zaškrtni **Velikost na disku** před výběrem disku nebo složky. Tento pomalejší režim čte přidělený prostor včetně řídkých a komprimovaných souborů. Když Windows údaj neposkytne, použije se délka souboru. Výchozí režim sčítá délky souborů.
 
 V Nástrojích otevři **Mapa disku** nebo **Odinstalace**. Oba nástroje mají společné záložky. Výběrem místního disku či složky spustíš čtení na pozadí. Tlačítko Zastavit ukončí skenování. Skenování soubory nemění. Můžeš stisknout Esc, přejít na jiný nástroj nebo skrýt QUANT do oznamovací oblasti. Sken poběží dál. V přehledu **Nástroje** klikni nahoře na probíhající sken nebo na **Zpět na mapu disku**. Zůstaneš ve stejné složce se stejným přiblížením nebo filtrem seznamu. Potvrzení smazání se zahodí. QUANT uchovává v paměti jeden sken do úplného ukončení aplikace nebo zahájení dalšího skenu. Paměť uvolníš kliknutím na cestu a volbou **Zahodit sken z paměti**.
 
@@ -207,7 +217,7 @@ Po spuštění se automaticky začne plnit historie posledních 30 sekund. Při 
 
 - Pro uložení použij svoji zkratku nebo pravým tlačítkem na ikonu u hodin vyber **Uložit klip**. Na čisté instalaci je výchozí zkratka Ctrl+Alt+F10. Uložené klipy najdeš v **Knihovně**.
 - Na kartě **Nástroje → Klipování → Paměť** vyber délku. Předvolby se použijí ihned. Kliknutím na zkratku můžeš nastavit novou a potvrdit ji tlačítkem **Použít nastavení**. Pokročilé volby umožňují změnit limit paměti i způsob zpracování videa.
-- Přepínač na kartě **Start** nebo výchozí zkratka Ctrl+Alt+F8 pozastaví klipy do dalšího spuštění. Pro trvalé vypnutí automatického klipování vypni **Nastavení → Klipy po spuštění**. Křížek okno pouze skryje. Aplikaci vypneš přes **Ukončit** v nabídce u hodin.
+- Přepínač na kartě **Start** nebo výchozí zkratka Ctrl+Alt+F8 pozastaví klipy do dalšího spuštění. Pro trvalé vypnutí automatického klipování vypni **Nastavení → Klipy po spuštění**. Křížek standardně okno skryje. V **Nastavení → Obecné → Ukončit při zavření** lze místo toho křížkem i Alt+F4 ukončit celou aplikaci včetně klipů a nahrávání. Aplikaci vypneš přes **Ukončit** v nabídce u hodin.
 - Pro souvislé nahrávání použij **Spustit záznam** nebo výchozí Ctrl+Alt+F9. Přepnutí režimu nebo zdroje může historii klipů vyprázdnit. Při nahrávání do souboru je potřeba před změnou videa záznam zastavit.
 - Pokud zvolíš konkrétní okno místo monitoru, po restartu ho vyber znovu. Windows může použít jeho původní identifikátor pro jinou aplikaci.
 
@@ -245,7 +255,7 @@ Pokud Windows při zamknutí nebo přepnutí relace dočasně odmítne přístup
 
 ## Vývoj
 
-Po klonování repozitáře a instalaci [QUANT 1.24.1](https://github.com/noqter/QUANT/releases/tag/v1.24.1) spusť v kořeni projektu následující příkazy. Skript převezme jen potřebné nástroje z instalace a ověří každý soubor podle **tools.sha256**. Máš-li přenosný ZIP, můžeš místo přepínače **-Installed** použít **-Archive** s cestou k ZIPu.
+Po klonování repozitáře a instalaci [QUANT 1.25.0](https://github.com/noqter/QUANT/releases/tag/v1.25.0) spusť v kořeni projektu následující příkazy. Skript převezme jen potřebné nástroje z instalace a ověří každý soubor podle **tools.sha256**. Máš-li přenosný ZIP, můžeš místo přepínače **-Installed** použít **-Archive** s cestou k ZIPu.
 
 ```powershell
 .\restore-tools.ps1 -Installed

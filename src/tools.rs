@@ -25,6 +25,10 @@ pub struct Form {
     photo: Option<Photo>,
     col: Option<[[u8; 3]; 2]>,
     quality: String,
+    combine_pdf: bool,
+    paper: String,
+    orientation: String,
+    pdf_dpi: u16,
     angle: i32,
 }
 struct Photo {
@@ -78,46 +82,6 @@ fn lum(col: [u8; 3]) -> f32 {
             }
         })
         .sum()
-}
-/// Changes only the whitespace of valid JSON, so key order and long numbers stay as written.
-fn format_json(s: &str, pretty: bool) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut depth = 0usize;
-    let (mut text, mut escaped) = (false, false);
-    let line = |out: &mut String, depth: usize| {
-        if pretty {
-            out.push('\n');
-            out.extend(std::iter::repeat_n("  ", depth));
-        }
-    };
-    for c in s.chars() {
-        if text {
-            out.push(c);
-            text = escaped || c != '"';
-            escaped = !escaped && c == '\\';
-            continue;
-        }
-        if c.is_ascii_whitespace() {
-            continue;
-        }
-        if matches!(c, '}' | ']') {
-            depth = depth.saturating_sub(1);
-            if !out.ends_with(['{', '[']) {
-                line(&mut out, depth);
-            }
-        } else if out.ends_with(['{', '[']) {
-            line(&mut out, depth);
-        }
-        out.push(c);
-        match c {
-            '"' => text = true,
-            '{' | '[' => depth += 1,
-            ',' => line(&mut out, depth),
-            ':' if pretty => out.push(' '),
-            _ => {}
-        }
-    }
-    out
 }
 fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
     let mut lines: Vec<_> = s.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
@@ -183,7 +147,7 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
         }
         "json" => {
             serde_json::from_str::<serde::de::IgnoredAny>(s).ok()?;
-            format_json(s, m != "Minify")
+            quant::workshop::format_json(s, m != "Minify")
         }
         "b64" => {
             if m == "Decode" {
@@ -304,6 +268,11 @@ fn shared_formats(files: &[PathBuf]) -> String {
 }
 /// Document actions that work for every selected file.
 fn shared_actions(files: &[PathBuf], en: bool) -> Vec<(String, String)> {
+    if files.is_empty() {
+        let mut list = quant::document::options("", en);
+        list.extend(quant::document::options("pdf", en));
+        return list;
+    }
     let options = |p: &PathBuf| quant::document::options(&extension(p), en);
     let mut list = quant::document::options(&files.first().map(|p| extension(p)).unwrap_or_default(), en);
     list.retain(|o| files.iter().all(|p| options(p).contains(o)));
@@ -886,12 +855,67 @@ fn studio(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
 }
 #[derive(Default)]
 struct FramePreview {
+    cover: bool,
+    blur: bool,
+    areas: Vec<[f32; 4]>,
+    drag: Option<(usize, Pos2, Rect, bool)>,
     length: Option<f64>,
     at: Option<u64>,
     updated: Option<Instant>,
     pending: Option<mpsc::Receiver<(u64, Option<f64>, Option<ColorImage>)>>,
     texture: Option<TextureHandle>,
 }
+impl FramePreview {
+    fn draw_masks(&mut self, ui: &mut Ui, image: Rect) {
+        let response = ui.interact(image, ui.id().with("cover-video"), Sense::click_and_drag())
+            .on_hover_cursor(CursorIcon::Crosshair);
+        let local = |p: Pos2| pos2(
+            ((p.x - image.left()) / image.width()).clamp(0., 1.),
+            ((p.y - image.top()) / image.height()).clamp(0., 1.),
+        );
+        let bounds = |[x, y, r, b]: [f32; 4]| Rect::from_min_max(pos2(x, y), pos2(r, b));
+        let point = |p: Pos2| image.min + image.size() * p.to_vec2();
+        if response.drag_started() && let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
+            let p = local(origin);
+            self.drag = None;
+            for (i, area) in self.areas.iter().enumerate().rev() {
+                let rect = bounds(*area);
+                let resize = point(rect.max).distance(origin) <= 10.;
+                if resize || rect.contains(p) {
+                    self.drag = Some((i, p, rect, resize));
+                    break;
+                }
+            }
+            if self.drag.is_none() && self.areas.len() < 8 {
+                self.drag = Some((self.areas.len(), p, Rect::from_min_max(p, p), true));
+            }
+        }
+        if let Some((i, origin, before, resize)) = self.drag
+            && let Some(mouse) = response.interact_pointer_pos()
+        {
+            let p = local(mouse);
+            let rect = if resize {
+                Rect::from_two_pos(before.min, p)
+            } else {
+                let start = (before.min + (p - origin)).max(Pos2::ZERO).min(pos2(1., 1.) - before.size());
+                Rect::from_min_size(start, before.size())
+            };
+            if rect.width() * image.width() >= 3. && rect.height() * image.height() >= 3. {
+                let mask = [rect.left(), rect.top(), rect.right().min(1.), rect.bottom().min(1.)];
+                if i < self.areas.len() { self.areas[i] = mask; } else { self.areas.push(mask); }
+            }
+        }
+        if !response.dragged() { self.drag = None; }
+        for area in &self.areas {
+            let rect = bounds(*area);
+            let mask = Rect::from_min_max(point(rect.min), point(rect.max));
+            ui.painter().rect_filled(mask, 0, if self.blur { Color32::from_black_alpha(160) } else { Color32::BLACK });
+            ui.painter().rect_stroke(mask, 0, Stroke::new(1.5_f32, green()), StrokeKind::Inside);
+            ui.painter().circle_filled(mask.max, 4., green());
+        }
+    }
+}
+
 fn preview_frame(path: &Path, t: u64) -> Option<ColorImage> {
     let out = engine::hidden(std::process::Command::new(engine::tool("ffmpeg.exe")))
         .args([
@@ -937,6 +961,20 @@ fn frame_ui(ui: &mut Ui, preview: &mut FramePreview, path: &Path, option: &mut S
         }
     }
     let small = controls::compact(ui);
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(&mut preview.cover, false, tr(en, "Snímek", "Frame"));
+        ui.selectable_value(&mut preview.cover, true, tr(en, "Zakrýt oblast", "Cover area"));
+        if preview.cover {
+            ui.checkbox(&mut preview.blur, tr(en, "Rozmazat", "Blur"));
+            if ui.add_enabled(!preview.areas.is_empty(), Button::new(tr(en, "Odebrat poslední", "Remove last"))).clicked() {
+                preview.areas.pop();
+            }
+        }
+    });
+    if preview.cover {
+        ui.label(RichText::new(tr(en, "Táhni v náhledu. Oblasti platí pro celé video. Pro citlivé údaje použij černou.",
+            "Drag on the preview. Areas apply throughout the video. Use black for sensitive data.")).small());
+    }
     let r = ui
         .allocate_space(vec2(
             ui.available_width(),
@@ -1038,6 +1076,9 @@ fn frame_ui(ui: &mut Ui, preview: &mut FramePreview, path: &Path, option: &mut S
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
+        if preview.cover {
+            preview.draw_masks(ui, Rect::from_center_size(r.center(), sz));
+        }
     } else if preview.updated.is_some() || preview.pending.is_some() {
         controls::place(
             ui,
@@ -1887,6 +1928,15 @@ impl App {
                 *option = options[0].0.clone();
             }
             choose(ui, "paper", tr(en, "Akce", "Action"), option, &options);
+            if option == "compress-pdf" {
+                if f.pdf_dpi == 0 { f.pdf_dpi = 150; }
+                ui.add(Slider::new(&mut f.pdf_dpi, 72..=300).suffix(" DPI")
+                    .text(tr(en, "Kvalita obrázků", "Image quality")));
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.hyperlink_to("LibreOffice", "https://www.libreoffice.org/download/download-libreoffice/");
+                ui.hyperlink_to("Ghostscript", "https://www.ghostscript.com/releases/gsdnld.html");
+            });
         } else if multi {
             combo(ui, tr(en, "Formát", "Format"), option, &fmts);
             if f.quality.is_empty() {
@@ -1931,6 +1981,23 @@ impl App {
                 *option = n.to_string();
             }
         }
+        let image_pdf = ((id == "mega" && option == "pdf") || (id == "paper" && option == "to-pdf"))
+            && !f.files.is_empty() && f.files.iter().all(|p| formats(&extension(p)).starts_with("png "));
+        if image_pdf {
+            if f.files.len() > 1 {
+                ui.checkbox(&mut f.combine_pdf, tr(en, "Spojit do jednoho PDF", "Combine into one PDF"));
+            }
+            if f.paper.is_empty() { f.paper = "a4".into(); }
+            if f.orientation.is_empty() { f.orientation = "auto".into(); }
+            choose(ui, "paper-size", tr(en, "Stránka", "Page size"), &mut f.paper, &[
+                ("a4".into(), "A4".into()), ("letter".into(), "Letter".into()),
+                ("image".into(), tr(en, "Podle obrázku", "Match image").into()),
+            ]);
+            choose(ui, "paper-orientation", tr(en, "Orientace", "Orientation"), &mut f.orientation, &[
+                ("auto".into(), "Auto".into()), ("portrait".into(), tr(en, "Na výšku", "Portrait").into()),
+                ("landscape".into(), tr(en, "Na šířku", "Landscape").into()),
+            ]);
+        }
         if *option != original_option || f.quality != original_quality {
             self.paths.clear();
         }
@@ -1958,9 +2025,11 @@ impl App {
                 ui.add_space(spare);
             }
         }
+        let covering = id == "frame" && f.frame.cover;
         let start = ui
             .add_enabled_ui(
                 !self.busy
+                    && (!covering || (!f.frame.areas.is_empty() && f.frame.drag.is_none()))
                     && !invalid
                     && !mixed
                     && if file {
@@ -1971,7 +2040,8 @@ impl App {
                 |ui| {
                     primary(
                         ui,
-                        t["action"].as_str().unwrap_or(tr(en, "Převést", "Convert")),
+                        if covering { tr(en, "Uložit zakrytou kopii", "Save covered copy") }
+                        else { t["action"].as_str().unwrap_or(tr(en, "Převést", "Convert")) },
                     )
                 },
             )
@@ -1985,15 +2055,37 @@ impl App {
             } else {
                 vec![f.input.clone()]
             };
-            let kind = id.to_owned();
-            let option = if id == "mega" {
+            let kind = if covering { "cover-video" } else { id }.to_owned();
+            let option = if covering {
+                json!([f.frame.blur, f.frame.areas]).to_string()
+            } else if id == "mega" {
                 format!("{}:{}", option, f.quality)
+            } else if id == "paper" && option == "compress-pdf" {
+                format!("compress-pdf:{}", f.pdf_dpi)
             } else {
                 option.clone()
             };
             let output = self.p.folder.clone();
+            let combine = f.combine_pdf;
+            let paper = f.paper.clone();
+            let orientation = f.orientation.clone();
+            let quality = if id == "paper" { "high".to_owned() } else { f.quality.clone() };
             self.work(move |cancel| {
+                let export_pdf = |inputs: &[String]| {
+                    quant::mega::images_to_pdf(inputs, &quality, &paper, &orientation, &output, cancel)
+                        .map(|path| vec![path])
+                        .map_err(|e| record::message(en, &e))
+                };
+                if image_pdf && combine {
+                    return match export_pdf(&sources) {
+                        Ok(paths) => (paths, String::new()),
+                        Err(e) => (vec![], e),
+                    };
+                }
                 batch(sources, cancel, |source| {
+                    if image_pdf {
+                        return export_pdf(&[source]);
+                    }
                     if kind == "voicesplit" {
                         return quant::workshop::separate(
                             Path::new(&source), &output, &dir().join("Models"), option == "three", cancel,
@@ -2090,7 +2182,7 @@ mod tests {
         assert_eq!(actions("a.pdf b.PDF"), ["pdf-png", "ocr-pdf", "compress-pdf"]);
         assert_eq!(actions("a.docx b.png"), ["to-pdf"]);
         assert!(actions("a.pdf b.docx").is_empty());
-        assert!(!shared_actions(&[], true).is_empty());
+        assert_eq!(shared_actions(&[], true).len(), 4);
         assert!(shared_formats(&files("a.png b.JPG")).starts_with("png jpg webp"));
         assert_eq!(shared_formats(&files("a.mp4 b.mp3")), shared_formats(&files("b.mp3")));
         assert_eq!(shared_formats(&files("b.mp3 a.mp4")), shared_formats(&files("b.mp3")));

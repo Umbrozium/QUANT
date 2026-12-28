@@ -229,6 +229,72 @@ pub struct Scan {
     pub skipped: usize,
     pub checked: usize,
 }
+/// Changes only the whitespace of valid JSON, so key order and long numbers stay as written.
+pub fn format_json(s: &str, pretty: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0usize;
+    let (mut text, mut escaped) = (false, false);
+    let line = |out: &mut String, depth: usize| {
+        if pretty {
+            out.push('\n');
+            out.extend(std::iter::repeat_n("  ", depth));
+        }
+    };
+    for c in s.chars() {
+        if text {
+            out.push(c);
+            text = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        if matches!(c, '}' | ']') {
+            depth = depth.saturating_sub(1);
+            if !out.ends_with(['{', '[']) {
+                line(&mut out, depth);
+            }
+        } else if out.ends_with(['{', '[']) {
+            line(&mut out, depth);
+        }
+        out.push(c);
+        match c {
+            '"' => text = true,
+            '{' | '[' => depth += 1,
+            ',' => line(&mut out, depth),
+            ':' if pretty => out.push(' '),
+            _ => {}
+        }
+    }
+    out
+}
+
+impl Scan {
+    /// Update both exact and similar groups only after a confirmed removal.
+    pub fn forget(&mut self, path: &Path) {
+        self.groups.retain_mut(|(_, files)| {
+            files.retain(|p| p != path);
+            files.len() >= 2
+        });
+    }
+}
+
+#[test]
+fn resolved_groups_do_not_offer_another_deletion() {
+    let mut scan = Scan::default();
+    scan.groups.push((true, vec!["a".into(), "b".into()]));
+    scan.groups.push((false, vec!["a".into(), "c".into(), "d".into()]));
+    scan.forget(Path::new("a"));
+    assert_eq!(scan.groups, vec![(false, vec![PathBuf::from("c"), PathBuf::from("d")])]);
+}
+
+#[test]
+fn json_formatting_preserves_source_tokens() {
+    let src = r#"{"z":1234567890123456789012345,"a":"a b","a":[1e+04,"\u005a"]}"#;
+    assert_eq!(format_json(&format_json(src, true), false), src);
+}
+
 fn digest(p: &Path, cancel: &AtomicBool) -> Result<[u8; 32]> {
     let mut f = fs::File::open(p).map_err(err)?;
     let mut hash = Sha256::new();

@@ -4,6 +4,53 @@ use std::os::windows::fs::MetadataExt;
 use std::sync::atomic::AtomicUsize;
 use windows_sys::Win32::System::Registry::*;
 
+// Query allocation only when requested. A file may disappear or deny
+// metadata access during a scan, so retain its known length as a fallback.
+fn allocated(path: &Path, meta: &fs::Metadata) -> Option<u64> {
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, SetLastError},
+        Storage::FileSystem::{
+            FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_SPARSE_FILE, FILE_STANDARD_INFO,
+            FILE_FLAG_OPEN_REPARSE_POINT, FileStandardInfo, GetCompressedFileSizeW,
+            GetFileInformationByHandleEx,
+        },
+    };
+    if meta.file_attributes() & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED) != 0 {
+        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut high = 0;
+        unsafe {
+            SetLastError(0);
+            let low = GetCompressedFileSizeW(name.as_ptr(), &mut high);
+            if low == u32::MAX && GetLastError() != 0 {
+                return None;
+            }
+            return Some((u64::from(high) << 32) | u64::from(low));
+        }
+    }
+    let file = fs::OpenOptions::new().access_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path).ok()?;
+    let mut info = FILE_STANDARD_INFO::default();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(), FileStandardInfo,
+            (&mut info as *mut FILE_STANDARD_INFO).cast(), size_of_val(&info) as u32,
+        )
+    };
+    (ok != 0).then_some(info.AllocationSize.try_into().ok()?)
+}
+
+#[test]
+fn allocated_scan_matches_file_allocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("allocated.bin");
+    fs::write(&path, vec![1u8; 8193]).unwrap();
+    let expected = allocated(&path, &path.metadata().unwrap()).unwrap();
+    let tree = Tree::scan_with_status(dir.path().into(), &AtomicBool::new(false),
+        &AtomicUsize::new(0), &Mutex::default(), true).unwrap();
+    assert_eq!(tree.nodes[0].size, expected);
+}
+
 fn human(n: u64) -> String {
     let mut x = n as f64;
     let mut u = 0;
@@ -121,13 +168,14 @@ impl Tree {
     }
     #[cfg(test)]
     fn scan(root: PathBuf, stop: &AtomicBool, progress: &AtomicUsize) -> Result<Self> {
-        Self::scan_with_status(root, stop, progress, &Mutex::default())
+        Self::scan_with_status(root, stop, progress, &Mutex::default(), false)
     }
     fn scan_with_status(
         root: PathBuf,
         stop: &AtomicBool,
         progress: &AtomicUsize,
         status: &Mutex<Progress>,
+        on_disk: bool,
     ) -> Result<Self> {
         if !root.is_dir()
             || fs::symlink_metadata(&root).map_err(err)?.file_attributes() & 0x400 != 0
@@ -175,7 +223,13 @@ impl Tree {
                     parent,
                     &name,
                     meta.is_dir(),
-                    if meta.is_file() { meta.len() } else { 0 },
+                    if !meta.is_file() {
+                        0
+                    } else if on_disk {
+                        allocated(&e.path(), &meta).unwrap_or(meta.len())
+                    } else {
+                        meta.len()
+                    },
                 );
                 if meta.is_dir() {
                     stack.push(id);
@@ -907,6 +961,7 @@ impl Map {
 }
 #[derive(Default)]
 pub struct Panel {
+    on_disk: bool,
     entry: String,
     tab: usize,
     tree: Option<Tree>,
@@ -1061,8 +1116,9 @@ impl Panel {
             rx,
         });
         let ctx = ctx.clone();
+        let on_disk = self.on_disk;
         std::thread::spawn(move || {
-            let _ = tx.send(Tree::scan_with_status(root, &stop, &count, &status));
+            let _ = tx.send(Tree::scan_with_status(root, &stop, &count, &status, on_disk));
             ctx.request_repaint();
         });
     }
@@ -1075,6 +1131,11 @@ impl Panel {
             self.choose = false;
             return;
         }
+        ui.checkbox(&mut self.on_disk, t("Velikost na disku", "Size on disk"))
+            .on_hover_text(t(
+                "Pomalejší sken. Když nelze zjistit obsazené místo, použije se délka souboru.",
+                "Slower scan. Falls back to file length when allocation is unavailable.",
+            ));
         if button(ui, t("Vybrat složku", "Choose folder"), self.tree.is_none()) {
             if let Some(root) = rfd::FileDialog::new().pick_folder() {
                 self.start(root, ui.ctx());

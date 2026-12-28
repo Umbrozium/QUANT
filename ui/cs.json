@@ -87,9 +87,13 @@
     "type": "url",
     "label": "Maximální rozlišení",
     "options": {
+      "144": "144p",
+      "240": "240p",
       "360": "360p",
+      "480": "480p",
       "720": "720p",
       "1080": "1080p",
+      "1440": "1440p",
       "2160": "4K"
     },
     "opt": "1080",
@@ -233,7 +237,7 @@
   {
     "id": "frame",
     "title": "Snímek z videa",
-    "sub": "Uložit obrázek PNG",
+    "sub": "Uložit PNG nebo zakrýt část videa",
     "type": "file",
     "formats": "MP4, MOV, WebM, MKV",
     "label": "Čas v sekundách",
@@ -245,7 +249,7 @@
     ],
     "hint": "Pro první snímek nech 0. Pro minutu a půl zadej 90.",
     "action": "Uložit snímek",
-    "tags": "foto screenshot picture thumbnail video png obrázek náhled",
+    "tags": "foto screenshot picture thumbnail video png obrázek náhled blur area hide cover redact zakrýt rozmazat",
     "group": "video",
     "category": "media"
   },

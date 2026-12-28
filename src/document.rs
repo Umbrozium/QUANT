@@ -140,11 +140,19 @@ pub fn process(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
             fs::write(&dest, text).map_err(err)?;
             Ok(dest)
         }
-        ("compress-pdf", "pdf") => {
+        (action, "pdf") if action == "compress-pdf" || action.starts_with("compress-pdf:") => {
+            let dpi = match action.strip_prefix("compress-pdf:") {
+                None => 150,
+                Some(s) => s.parse::<u16>().ok().filter(|n| (72..=300).contains(n)).ok_or("paper-wrong")?,
+            };
             // Ghostscript reads % in the output name as a page number.
             let small = dir.join("small.pdf");
             let mut cmd = command(if cfg!(windows) { "gswin64c" } else { "gs" }, "paper-gs")?;
             cmd.args(["-q", "-sDEVICE=pdfwrite", "-dPDFSETTINGS=/ebook", "-dNOPAUSE", "-dBATCH", "-dSAFER"])
+                .arg("-dDownsampleColorImages=true")
+                .arg("-dDownsampleGrayImages=true")
+                .arg(format!("-dColorImageResolution={dpi}"))
+                .arg(format!("-dGrayImageResolution={dpi}"))
                 .arg("-sOutputFile=small.pdf")
                 .arg(src)
                 .current_dir(dir);

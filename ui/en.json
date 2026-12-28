@@ -87,9 +87,13 @@
     "type": "url",
     "label": "Maximum resolution",
     "options": {
+      "144": "144p",
+      "240": "240p",
       "360": "360p",
+      "480": "480p",
       "720": "720p",
       "1080": "1080p",
+      "1440": "1440p",
       "2160": "4K"
     },
     "opt": "1080",
@@ -233,7 +237,7 @@
   {
     "id": "frame",
     "title": "Video frame",
-    "sub": "Save a still as PNG",
+    "sub": "Save a PNG or cover video areas",
     "type": "file",
     "formats": "MP4, MOV, WebM, MKV",
     "label": "Time in seconds",
@@ -245,7 +249,7 @@
     ],
     "hint": "Use 0 for the first frame or 90 for one minute and a half.",
     "action": "Save frame",
-    "tags": "foto screenshot picture thumbnail video png obrázek náhled",
+    "tags": "foto screenshot picture thumbnail video png obrázek náhled blur area hide cover redact zakrýt rozmazat",
     "group": "video",
     "category": "media"
   },

@@ -715,6 +715,69 @@ fn yt_command(job: &Job, dir: &Path, mode: download::Mode) -> Result<Command> {
     Ok(cmd)
 }
 
+/// Normalized corners, independent of preview size. Never interpolate caller
+/// text into the FFmpeg filter graph.
+fn cover_filter(option: &str) -> Result<String> {
+    let invalid = "Neplatná maska.";
+    let (blur, areas): (bool, Vec<[f32; 4]>) = serde_json::from_str(option).map_err(|_| invalid)?;
+    if !(1..=8).contains(&areas.len()) {
+        return Err(invalid.into());
+    }
+    let mut parts = Vec::new();
+    for [x, y, right, bottom] in areas {
+        if !(0.0..right).contains(&x) || !(0.0..bottom).contains(&y) || right > 1. || bottom > 1. {
+            return Err(invalid.into());
+        }
+        if blur {
+            parts.push(format!("between(X,W*{x:.8},W*{right:.8})*between(Y,H*{y:.8},H*{bottom:.8})"));
+        } else {
+            // Expand by a couple of pixels so rounding can't expose the edge.
+            parts.push(format!("drawbox=x=floor(iw*{x:.8})-2:y=floor(ih*{y:.8})-2:w=ceil(iw*{:.8})+4:h=ceil(ih*{:.8})+4:color=black:t=fill", right-x, bottom-y));
+        }
+    }
+    let filter = if blur {
+        format!("split[base][soft];[soft]gblur=sigma=18[blurred];[base][blurred]blend=all_expr='if({},B,A)'", parts.join("+"))
+    } else {
+        parts.join(",")
+    };
+    Ok(format!("{filter},pad=ceil(iw/2)*2:ceil(ih/2)*2"))
+}
+
+#[test]
+fn covered_video_is_a_separate_copy() {
+    for invalid in ["[true,[]]", "[false,[[0,0,2,1]]]", "[true,[[1,1,0,0]]]", "bad"] {
+        assert!(cover_filter(invalid).is_err());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("input.mp4");
+    let status = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v","error","-f","lavfi","-i","color=white:size=128x96:rate=5:duration=1",
+            "-vf","drawbox=x=64:y=0:w=64:h=96:color=red:t=fill","-c:v","libx264"])
+        .arg(&src).status().unwrap();
+    assert!(status.success());
+    let original = fs::read(&src).unwrap();
+    for blur in [true, false] {
+        let job = Job {
+            kind: "cover-video".into(), source: src.display().to_string(),
+            option: format!("[{blur},[[0.25,0.25,0.75,0.75],[0,0,0.1,0.1]]]"),
+        };
+        let saved = process(job, dir.path(), &AtomicBool::new(false)).unwrap();
+        assert_ne!(saved, src);
+        let frame = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v","error","-i"]).arg(saved)
+            .args(["-frames:v","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1"]).output().unwrap();
+        assert_eq!(frame.stdout.len(), 128*96*3);
+        let green = |x: usize, y: usize| frame.stdout[(y*128+x)*3+1];
+        assert!(green(15,48) > 225);
+        if blur {
+            assert!((35..220).contains(&green(64,48)));
+        } else {
+            assert!(green(48,48) < 28 && green(4,4) < 28);
+        }
+        assert_eq!(fs::read(&src).unwrap(), original);
+    }
+}
+
 fn ffmpeg(job: &Job, path: &Path) -> Result<Command> {
     let mut cmd = Command::new(tool("ffmpeg.exe"));
     cmd.args([
@@ -772,6 +835,13 @@ fn ffmpeg(job: &Job, path: &Path) -> Result<Command> {
         }
         "gif" if ["3", "5", "10"].contains(&job.option.as_str()) => {
             cmd.args(["-t",&job.option,"-map","0:V:0","-an","-vf","fps=12,scale=min(640\\,iw):-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse","-loop","0"]);
+        }
+        "cover-video" => {
+            cmd.args([
+                "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+                "-vf", &cover_filter(&job.option)?, "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+            ]);
         }
         "mute" => {
             cmd.args([
@@ -1175,6 +1245,11 @@ pub fn process_many(job: Job, output: &Path, cancel: &AtomicBool) -> Result<Vec<
             if kind == "frame" && !file.is_file() {
                 return Err("Čas je za koncem videa. Zvol dřívější snímek.".into());
             }
+            file
+        }
+        "cover-video" => {
+            let file = dir.join(format!("{stem} - covered.mp4"));
+            run(ffmpeg(&job, &file)?, dir, cancel)?;
             file
         }
         "gif" | "mute" => {

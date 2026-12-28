@@ -1726,6 +1726,16 @@ impl App {
             ),
             true,
         );
+        setting(
+            ui,
+            &mut self.p.quit_on_close,
+            t("Ukončit při zavření", "Quit on close"),
+            t(
+                "Křížek i Alt+F4 ukončí QUANT včetně nahrávání a klipů.",
+                "Closing the window or pressing Alt+F4 quits QUANT and stops recording and clips.",
+            ),
+            true,
+        );
         let (_, r) = row(
             ui,
             concat!("QUANT ", env!("CARGO_PKG_VERSION")),

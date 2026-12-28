@@ -36,7 +36,9 @@ pub(super) fn configure(cmd: &mut Command, job: &Job, mode: Mode) -> Result<()> 
         ]);
         return Ok(());
     }
-    let limit = if RESIZABLE.contains(&kind) && matches!(opt, "360" | "720" | "1080" | "2160") {
+    let limit = if (RESIZABLE.contains(&kind) && matches!(opt, "360" | "720" | "1080" | "2160"))
+        || (kind == "ytvideo" && matches!(opt, "144" | "240" | "480" | "1440"))
+    {
         format!("[height<={opt}]")
     } else if matches!(kind, "instagramvideo" | "tiktokvideo") {
         String::new()
@@ -244,6 +246,23 @@ mod tests {
             assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
         }
     }
+    #[test]
+    fn youtube_sizes_are_capped_in_every_mode() {
+        for size in ["144", "240", "360", "480", "720", "1080", "1440", "2160", "900"] {
+            let job = Job { kind: "ytvideo".into(), source: String::new(), option: size.into() };
+            for mode in [Mode::Preferred, Mode::Combined, Mode::Checked] {
+                let mut cmd = Command::new("yt-dlp");
+                let result = configure(&mut cmd, &job, mode);
+                if size == "900" {
+                    assert!(result.is_err());
+                } else {
+                    result.unwrap();
+                    assert!(cmd.get_args().any(|a| a.to_string_lossy().contains(&format!("[height<={size}]"))));
+                }
+            }
+        }
+    }
+
     #[test]
     fn selectors_preserve_output_and_clean_filter() {
         for &kind in ONLINE {

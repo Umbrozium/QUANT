@@ -181,6 +181,26 @@ fn component(name: &str) -> bool {
         "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
     ) && !((base.starts_with("COM") || base.starts_with("LPT")) && base.chars().count() == 4)
 }
+fn normalized_target(folder: &str) -> String {
+    folder.trim().replace('\\', "/")
+}
+
+fn add_target(targets: &mut Vec<(String, String)>, folder: &str) {
+    let key = normalized_target(folder);
+    if valid(&key) && !targets.iter().any(|(s, _)| s == &key) {
+        targets.push((key.clone(), key));
+    }
+}
+
+#[test]
+fn target_separators_are_consistent() {
+    let mut choices = Vec::new();
+    add_target(&mut choices, r"Pictures\Travel");
+    add_target(&mut choices, "Pictures/Travel");
+    add_target(&mut choices, r"..\outside");
+    assert_eq!(choices, vec![("Pictures/Travel".to_owned(), "Pictures/Travel".to_owned())]);
+}
+
 fn valid(folder: &str) -> bool {
     folder.split(['\\', '/']).count() <= 8 && folder.split(['\\', '/']).all(component)
 }
@@ -1096,7 +1116,7 @@ fn review_items(ui: &mut Ui, p: &mut Panel, rules: &[Rule], en: bool) {
                     .add_enabled(valid(&p.bulk), Button::new(t("Přiřadit", "Assign")))
                     .clicked()
                 {
-                    let bulk = p.bulk.clone();
+                    let bulk = normalized_target(&p.bulk);
                     let filter = p.filter.trim().to_lowercase();
                     for i in p
                         .items
@@ -1121,14 +1141,10 @@ fn review_items(ui: &mut Ui, p: &mut Panel, rules: &[Rule], en: bool) {
     let mut targets: Vec<(String, String)> =
         vec![(String::new(), t("Ponechat", "Keep here").to_owned())];
     for r in rules.iter().filter(|r| r.enabled && !r.ignore) {
-        if !targets.iter().any(|(s, _)| s == &r.folder) {
-            targets.push((r.folder.clone(), r.folder.clone()));
-        }
+        add_target(&mut targets, &r.folder);
     }
     for i in &p.items {
-        if !i.folder.is_empty() && !targets.iter().any(|(s, _)| s == &i.folder) {
-            targets.push((i.folder.clone(), i.folder.clone()));
-        }
+        add_target(&mut targets, &i.folder);
         if targets.len() > 128 {
             break;
         }

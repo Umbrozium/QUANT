@@ -405,6 +405,21 @@ const URL_CHARS: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMER
     .remove(b'*')
     .remove(b'\'');
 
+fn apply_folder(path: &Path) -> std::io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    fs::create_dir_all(&absolute)?;
+    Ok(absolute)
+}
+
+#[test]
+fn applied_folder_is_independent_of_future_launches() {
+    assert_eq!(apply_folder(Path::new(".")).unwrap(), std::env::current_dir().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("export");
+    assert_eq!(apply_folder(&path).unwrap(), path);
+    assert!(path.is_dir());
+}
+
 fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use rand::{Rng, rngs::OsRng, seq::SliceRandom};
@@ -467,12 +482,8 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
             lines.join("\n")
         }
         "json" => {
-            let data = serde_json::from_str::<serde_json::Value>(s).ok()?;
-            if m == "Minify" {
-                data.to_string()
-            } else {
-                serde_json::to_string_pretty(&data).ok()?
-            }
+            serde_json::from_str::<serde_json::Value>(s).ok()?;
+            workshop::format_json(s, m != "Minify")
         }
         "b64" => {
             if m == "Decode" {
@@ -1070,10 +1081,7 @@ impl LinuxApp {
                 Msg::DupTrash(result) => match result {
                     Ok(path) => {
                         if let Some(scan) = &mut self.dup.scan {
-                            for (_, group) in &mut scan.groups {
-                                group.retain(|p| p != &path);
-                            }
-                            scan.groups.retain(|(_, g)| !g.is_empty());
+                            scan.forget(&path);
                         }
                         self.notice = tr(self.p.en, "Přesunuto do koše", "Moved to trash").into();
                     }
@@ -2927,14 +2935,15 @@ impl LinuxApp {
                 self.folder_edit = dir.to_string_lossy().into_owned();
             }
             if ui.button(tr(en, "Použít", "Apply")).clicked() {
-                let path = PathBuf::from(self.folder_edit.trim());
                 if !self.folder_edit.trim().is_empty() {
-                    if let Err(e) = fs::create_dir_all(&path) {
-                        self.notice = engine::err(e);
-                    } else {
-                        self.p.folder = path;
-                        self.lib_loaded = false;
-                        self.notice = tr(en, "Složka změněna", "Folder updated").into();
+                    match apply_folder(Path::new(self.folder_edit.trim())) {
+                        Err(e) => self.notice = engine::err(e),
+                        Ok(path) => {
+                            self.folder_edit = path.to_string_lossy().into_owned();
+                            self.p.folder = path;
+                            self.lib_loaded = false;
+                            self.notice = tr(en, "Složka změněna", "Folder updated").into();
+                        }
                     }
                 }
             }

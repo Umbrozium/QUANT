@@ -336,7 +336,10 @@ struct Prefs {
     check_updates: bool,
     show_record: bool,
     show_clips: bool,
+    quit_on_close: bool,
     favs: HashSet<String>,
+    favorite_folders: std::collections::BTreeSet<String>,
+    favorite_locations: HashMap<String, String>,
     notes: HashMap<String, String>,
     options: HashMap<String, String>,
     folder: PathBuf,
@@ -384,7 +387,10 @@ impl Default for Prefs {
             show_record: true,
             show_clips: false,
             folder,
+            quit_on_close: false,
             favs: Default::default(),
+            favorite_folders: Default::default(),
+            favorite_locations: Default::default(),
             notes: Default::default(),
             options: Default::default(),
             record: Default::default(),
@@ -789,7 +795,7 @@ impl eframe::App for App {
             self.mixer.stop_listening();
             self.close_preview();
             self.cancel_bind();
-            if self.tray.is_some() && !self.a.quit.load(SeqCst) {
+            if self.tray.is_some() && !self.p.quit_on_close && !self.a.quit.load(SeqCst) {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.a.visible(false)
             } else {

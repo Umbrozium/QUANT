@@ -876,7 +876,7 @@ impl App {
                         self.vision.pause();
                         self.mixer.stop_listening();
                         self.phone.stop();
-                        if self.tray.is_some() {
+                        if self.tray.is_some() && !self.p.quit_on_close {
                             self.preview = None;
                             self.cancel_bind();
                             self.a.visible(false)
@@ -1112,11 +1112,58 @@ impl App {
         }
     }
 
+    fn favorite_filter(&mut self, ui: &mut Ui, en: bool) -> String {
+        let key = Id::new("favorite-folder");
+        let mut active = ui.data_mut(|d| d.get_temp::<String>(key)).unwrap_or_default();
+        if !self.p.favorite_folders.contains(&active) {
+            active.clear();
+        }
+        let all = tr(en, "Všechny oblíbené", "All favorites");
+        ui.horizontal_wrapped(|ui| {
+            ComboBox::from_id_salt("favorite-filter")
+                .selected_text(if active.is_empty() { all } else { &active })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut active, String::new(), all);
+                    for name in &self.p.favorite_folders {
+                        ui.selectable_value(&mut active, name.clone(), name);
+                    }
+                });
+            ui.menu_button(tr(en, "+ Složka", "+ Folder"), |ui| {
+                let draft = key.with("draft");
+                let mut name = ui.data_mut(|d| d.get_temp::<String>(draft)).unwrap_or_default();
+                ui.add(TextEdit::singleline(&mut name).char_limit(32).hint_text(tr(en, "Název", "Name")));
+                let trimmed = name.trim();
+                let valid = !trimmed.is_empty() && !self.p.favorite_folders.contains(trimmed);
+                if ui.add_enabled(valid, Button::new(tr(en, "Vytvořit", "Create"))).clicked() {
+                    self.p.favorite_folders.insert(trimmed.to_owned());
+                    name.clear();
+                    active.clear();
+                    ui.close_menu();
+                }
+                ui.data_mut(|d| d.insert_temp(draft, name));
+            });
+            if !active.is_empty() && ui.button(tr(en, "Odebrat složku", "Remove folder"))
+                .on_hover_text(tr(en, "Nástroje zůstanou v oblíbených.", "Tools stay in favorites.")).clicked()
+            {
+                self.p.favorite_folders.remove(&active);
+                self.p.favorite_locations.retain(|_, name| name != &active);
+                active.clear();
+            }
+        });
+        if !self.p.favorite_folders.is_empty() {
+            ui.label(RichText::new(tr(en, "Pravým tlačítkem na nástroj vyber složku.",
+                "Right-click a tool to choose its folder.")).small().color(MUTED));
+        }
+        ui.data_mut(|d| d.insert_temp(key, active.clone()));
+        active
+    }
+
     fn home(&mut self, ui: &mut Ui) {
         let small = self.p.compact || controls::compact(ui);
         let en = self.p.en;
         let fav = self.page == "favorites";
         let cats = !fav && !self.searching;
+        let folder = if fav { self.favorite_filter(ui, en) } else { String::new() };
         if cats
             && self.storage.resume_button(ui, en)
             && let Some(i) = self.items.iter().position(|t| t["type"] == "disk")
@@ -1186,7 +1233,7 @@ impl App {
                 true
             }
         });
-        let key = (cat, fav, self.searching, self.p.group);
+        let key = (cat, fav, self.searching, self.p.group, folder.as_str());
         scroll(
             ui,
             (key, small),
@@ -1254,7 +1301,9 @@ impl App {
                     let id = t["id"].as_str().unwrap();
                     let has = self.p.favs.contains(id);
                     // Hidden tools stay reachable through search and favorites.
-                    if (fav && !has) || (cats && self.p.look.hidden.contains(id)) {
+                    if (fav && !has) || (cats && self.p.look.hidden.contains(id))
+                        || (!folder.is_empty() && self.p.favorite_locations.get(id) != Some(&folder))
+                    {
                         continue;
                     }
                     if cats
@@ -1481,6 +1530,7 @@ impl App {
                     if fav_btn.clicked() {
                         if has {
                             self.p.favs.remove(id);
+                            self.p.favorite_locations.remove(id);
                         } else {
                             self.p.favs.insert(id.into());
                         }
@@ -1502,6 +1552,21 @@ impl App {
                         if ui.button(tr(en, "Otevřít v nové kartě", "Open in a new tab")).clicked() {
                             tab = true;
                             ui.close_menu();
+                        }
+                        if has && !self.p.favorite_folders.is_empty() {
+                            ui.menu_button(tr(en, "Složka oblíbených", "Favorites folder"), |ui| {
+                                let mut location = self.p.favorite_locations.get(id).cloned().unwrap_or_default();
+                                if ui.selectable_value(&mut location, String::new(), tr(en, "Bez složky", "No folder")).clicked() {
+                                    self.p.favorite_locations.remove(id);
+                                    ui.close_menu();
+                                }
+                                for name in &self.p.favorite_folders {
+                                    if ui.selectable_value(&mut location, name.clone(), name).clicked() {
+                                        self.p.favorite_locations.insert(id.into(), name.clone());
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
                         }
                         let hidden = self.p.look.hidden.contains(id);
                         if ui
@@ -1530,7 +1595,9 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 9.;
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new(if fav {
+                            RichText::new(if !folder.is_empty() {
+                                tr(en, "Složka je prázdná.", "This folder is empty.")
+                            } else if fav {
                                 tr(
                                     en,
                                     "Oblíbené nástroje přidáš hvězdičkou.",

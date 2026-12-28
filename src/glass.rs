@@ -47,14 +47,26 @@ fn set_composition() -> Option<SetComposition> {
     }
 }
 
-fn apply(hwnd: HWND, state: i32) -> bool {
+// Windows controls the blur radius. Adjust the acrylic tint only.
+fn tint(density: u8) -> u32 {
+    TINT + ((u32::from(density.min(100)) * 160 / 100) << 24)
+}
+
+#[test]
+fn tint_keeps_original_colour_and_bounds() {
+    assert_eq!(tint(0), TINT);
+    assert_eq!(tint(100), 0xe00e0b0b);
+    assert_eq!(tint(255), tint(100));
+}
+
+fn apply(hwnd: HWND, state: i32, density: u8) -> bool {
     let Some(set) = set_composition() else {
         return false;
     };
     let mut policy = AccentPolicy {
         state,
         flags: 2,
-        color: TINT,
+        color: tint(density),
         animation: if state == ACCENT_DISABLED { 0 } else { 1 },
     };
     let mut data = CompositionData {
@@ -66,16 +78,16 @@ fn apply(hwnd: HWND, state: i32) -> bool {
 }
 
 /// Turns the frosted backdrop on or off. It can run at any time.
-pub fn attach(hwnd: isize, on: bool) {
+pub fn attach(hwnd: isize, on: bool, density: u8) {
     if hwnd == 0 {
         return;
     }
     let hwnd = hwnd as HWND;
     if !on {
-        apply(hwnd, ACCENT_DISABLED);
+        apply(hwnd, ACCENT_DISABLED, 0);
         return;
     }
-    if !apply(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND) {
-        apply(hwnd, ACCENT_ENABLE_BLURBEHIND);
+    if !apply(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND, density) {
+        apply(hwnd, ACCENT_ENABLE_BLURBEHIND, density);
     }
 }
