@@ -19,7 +19,7 @@ const MAX_DB: f32 = 999_999.;
 // straightened, and rendered back with makeup gain. The transfer factor was
 // measured across the shared engine at the bottom of its volume curve; it
 // keeps the restored playback unity even when the endpoint applies dynamics.
-const HUSH: f32 = 1e-6;
+const HUSH: f32 = 1e-5;
 const HUSH_TRANSFER: f32 = 1.4;
 const HUSH_EFFECTIVE: f32 = HUSH * HUSH_TRANSFER;
 // Pre-gain gate: captured samples far above the hush floor are never
