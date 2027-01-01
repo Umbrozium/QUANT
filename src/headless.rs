@@ -27,6 +27,7 @@ pub(super) fn mock() -> App {
         page: "tools".into(),
         search: String::new(),
         searching: false,
+        finder: None,
         notice: String::new(),
         rescue: Default::default(),
         limiter: Default::default(),
@@ -47,13 +48,15 @@ pub(super) fn mock() -> App {
         updates: Default::default(),
         first: true,
         sync_visible: false,
-        clocks: Default::default(),
+        countdown: Default::default(),
+        drag: Default::default(),
         display: Default::default(),
         click_session: Default::default(),
         mixer: mixer::Panel::demo(),
         suite: Default::default(),
         phone: Default::default(),
         vision: Default::default(),
+        isolate: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -65,8 +68,24 @@ pub(super) fn mock() -> App {
         shot: Default::default(),
         flip: false,
         symbols: Default::default(),
+        assistant: Default::default(),
         cover: Default::default(),
         limits: None,
+    }
+}
+#[test]
+fn tool_options_keep_the_catalog_order() {
+    for en in [false, true] {
+        let tools = catalog(en);
+        for (id, expected) in [
+            ("speed", ["half", "slow", "fast", "double"]),
+            ("turn", ["left", "right", "half", "mirror"]),
+            ("crop", ["square", "wide", "tall", "post"]),
+        ] {
+            let tool = tools.iter().find(|t| t["id"] == id).unwrap();
+            let keys: Vec<_> = tool["options"].as_object().unwrap().keys().collect();
+            assert_eq!(keys, expected);
+        }
     }
 }
 #[test]
@@ -76,7 +95,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 103);
+        assert_eq!(a.items.len(), 106);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -227,6 +246,12 @@ fn preview() {
             ("profiles", 0),
             ("report", 0),
             ("library", 0),
+            ("assistant", 0),
+            ("speech", 0),
+            ("talking", 0),
+            ("account", 0),
+            ("accounts", 0),
+            ("agree", 0),
             ("selected", 0),
             ("tabs", 0),
             ("manytabs", 0),
@@ -248,6 +273,7 @@ fn preview() {
             ("finder", 0),
             ("display", 0),
             ("mixer", 0),
+            ("lines", 0),
             ("mic", 0),
             ("boost", 0),
             ("high", 0),
@@ -291,6 +317,7 @@ fn preview() {
             ("updated", 0),
             ("link", 0),
             ("sorter", 0),
+            ("isolate", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -376,6 +403,7 @@ fn preview() {
                     | "pairing"
                     | "link"
                     | "sorter"
+                    | "isolate"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -424,7 +452,7 @@ fn preview() {
                 "case" => 51,
                 "finder" => 2,
                 "display" => 65,
-                "mixer" => 66,
+                "mixer" | "lines" => 66,
                 "mic" | "boost" | "high" | "listen" | "monitor" => 67,
                 "phone" | "sharing" => 68,
                 "voice" => 72,
@@ -442,6 +470,7 @@ fn preview() {
                 "paper" => 100,
                 "symbols" => 101,
                 "cover" => 102,
+                "isolate" => 104,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -462,6 +491,8 @@ fn preview() {
             a.mixer.stop_listening();
             a.hello = name == "hello";
             a.updates.updated = name == "updated";
+            a.mixer.lines = name == "lines";
+            a.p.lines = mixer::router::demo();
             if name == "high" {
                 a.mixer.high_example();
             }
@@ -476,6 +507,7 @@ fn preview() {
             a.connect.demo = name == "pairing";
             a.vision.demo(&ctx, name);
             a.storage.demo(name);
+            if name == "isolate" { a.isolate.demo(); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {
@@ -547,6 +579,11 @@ fn preview() {
                     a.files.sample_video(&ctx, &a.lib);
                 }
             }
+            if name == "assistant" { a.page = name.into(); (a.assistant, a.p.assistant) = assistant::demo(); }
+            if name == "speech" { a.page = "assistant".into(); a.assistant = assistant::speech_demo(); a.p.assistant = assistant::demo().1; }
+            if name == "talking" { a.page = "assistant".into(); a.assistant = assistant::talking_demo(); a.p.assistant = assistant::demo().1; }
+            if name == "agree" { a.page = "assistant".into(); a.p.assistant = Default::default(); }
+            if name.starts_with("account") { a.page = "assistant".into(); (a.assistant, a.p.assistant) = assistant::account_demo(name == "accounts"); }
             if name == "paper" { a.tool.files = vec!["Scan 2026.pdf".into()]; }
             for _ in 0..3 {
                 let f = ctx.run(
@@ -752,10 +789,33 @@ fn search_input_navigation_and_clear() {
     }
 }
 #[test]
-fn czech_search_matches_all_terms() {
-    let tools = catalog(false);
-    assert!(super::layout::matches_query(&tools[0], "zaznam zvuk"));
-    assert!(!super::layout::matches_query(&tools[0], "zaznam hesla"));
+fn enter_opens_the_first_search_result_in_every_order() {
+    use eframe::egui::Event as E;
+    let mut a = mock();
+    a.p.en = true;
+    a.items = catalog(true);
+    a.p.look.order = look::Order::Name;
+    let frame = |a: &mut App, events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 660.))),
+            events,
+            ..Default::default()
+        };
+        let _ = a.a.ctx.clone().run(input, |ctx| a.draw(ctx));
+    };
+    let key = |key, modifiers| E::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    frame(&mut a, vec![key(Key::K, Modifiers::CTRL)]);
+    frame(&mut a, vec![E::Text("video".into())]);
+    let first = a.finder.as_mut().unwrap().1.find("video")[0];
+    frame(&mut a, vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(a.page, "tool");
+    assert_eq!(a.selected, first);
 }
 #[test]
 fn search_cards_and_scrollbar_keep_their_space() {
@@ -1586,6 +1646,127 @@ pub(super) fn raster(
 
     img
 }
+/// Opens a real video, drags the start handle, types the end and saves the clip.
+#[test]
+fn cutter_saves_what_the_handles_show() {
+    use eframe::egui::Event as E;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("Gameplay.mp4");
+    let made = engine::hidden(std::process::Command::new(engine::tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15:duration=4"])
+        .args(["-f", "lavfi", "-i", "sine=duration=4", "-c:v", "libx264", "-c:a", "aac"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    for small in [true, false] {
+        let size = if small { vec2(476., 300.) } else { vec2(980., 660.) };
+        let mut a = mock();
+        a.p.compact = small;
+        a.p.en = true;
+        a.p.folder = dir.path().join(if small { "small" } else { "full" });
+        a.items = catalog(true);
+        a.selected = a.items.iter().position(|t| t["id"] == "cut").unwrap();
+        a.page = "tool".into();
+        a.tool.files = vec![src.clone()];
+        let ctx = a.a.ctx.clone();
+        let mut tex = HashMap::new();
+        let shots = std::env::var_os("QUANT_POPUP_RENDER");
+        let mut frame = |a: &mut App, events: Vec<E>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| a.draw(ctx));
+            if let Some(path) = &shots {
+                raster(&ctx, out.clone(), size, &mut tex)
+                    .save(Path::new(path).join(format!("cut-{small}.png")))
+                    .unwrap();
+            }
+            out
+        };
+        let text = |out: &FullOutput, want: &str| {
+            out.shapes.iter().find_map(|op| match &op.shape {
+                Shape::Text(t) if t.galley.text().contains(want) => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+        };
+        let press = |pos, pressed| E::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        // Wait for ffprobe and the first picture.
+        let until = Instant::now() + Duration::from_secs(90);
+        let mut out = frame(&mut a, vec![]);
+        while text(&out, "To 00:04.00").is_none() {
+            assert!(Instant::now() < until, "the length never arrived");
+            std::thread::sleep(Duration::from_millis(30));
+            out = frame(&mut a, vec![]);
+        }
+        // The handle sits above the time field; take the left edge of the green bar.
+        let bar = out.shapes.iter().find_map(|op| match &op.shape {
+            Shape::Rect(r) if r.fill == layout::green() && (r.rect.height() - (size.y > 400.) as u8 as f32 * 10.) == 12. => Some(r.rect),
+            _ => None,
+        }).unwrap();
+        let (from, to) = (bar.left_center(), bar.left_center() + vec2(bar.width() / 4., 0.));
+        frame(&mut a, vec![E::PointerMoved(from)]);
+        frame(&mut a, vec![press(from, true)]);
+        frame(&mut a, vec![E::PointerMoved(from + vec2(9., 0.))]);
+        frame(&mut a, vec![E::PointerMoved(to)]);
+        frame(&mut a, vec![press(to, false)]);
+        out = frame(&mut a, vec![]);
+        assert!(text(&out, "From 00:01.00").is_some(), "small {small}");
+        // The end can be taken right after the start, with a press that misses it a little.
+        let (from, to) = (bar.right_center() - vec2(3., 0.), bar.left_center() + vec2(bar.width() * 0.75, 0.));
+        frame(&mut a, vec![E::PointerMoved(from)]);
+        frame(&mut a, vec![press(from, true)]);
+        out = frame(&mut a, vec![]);
+        assert!(text(&out, "From 00:01.00").is_some() && text(&out, "To 00:04.00").is_some(), "small {small}");
+        frame(&mut a, vec![E::PointerMoved(to)]);
+        frame(&mut a, vec![press(to, false)]);
+        out = frame(&mut a, vec![]);
+        assert!(text(&out, "From 00:01.00").is_some() && text(&out, "To 00:03.0").is_some(), "small {small}");
+        // Type the end into its field.
+        let end = text(&out, "To 00:03.0").unwrap();
+        frame(&mut a, vec![E::PointerMoved(end)]);
+        frame(&mut a, vec![press(end, true)]);
+        frame(&mut a, vec![press(end, false)]);
+        frame(&mut a, vec![]);
+        frame(&mut a, vec![E::Text("0:02.5".into())]);
+        let enter = E::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(&mut a, vec![enter]);
+        out = frame(&mut a, vec![]);
+        assert!(text(&out, "Length 00:01.50").is_some(), "small {small}");
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(30));
+            out = frame(&mut a, vec![]);
+        }
+        if small {
+            // The compact window scrolls down to the button.
+            frame(&mut a, vec![E::PointerMoved(pos2(300., 150.))]);
+            frame(&mut a, vec![E::MouseWheel { unit: eframe::egui::MouseWheelUnit::Point, delta: vec2(0., -400.), modifiers: Modifiers::NONE }]);
+            for _ in 0..40 {
+                out = frame(&mut a, vec![]);
+            }
+        }
+        let save = text(&out, "Save clip").expect("button");
+        assert!(save.y < size.y, "the button is below the window: {save:?}");
+        frame(&mut a, vec![E::PointerMoved(save)]);
+        frame(&mut a, vec![press(save, true)]);
+        frame(&mut a, vec![press(save, false)]);
+        while a.paths.is_empty() {
+            assert!(Instant::now() < until && a.notice.is_empty(), "{}", a.notice);
+            std::thread::sleep(Duration::from_millis(30));
+            a.events();
+            frame(&mut a, vec![]);
+        }
+        let probe = engine::hidden(std::process::Command::new(engine::tool("ffprobe.exe")))
+            .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+            .arg(&a.paths[0])
+            .output()
+            .unwrap();
+        let length: f64 = String::from_utf8_lossy(&probe.stdout).trim().parse().unwrap();
+        assert!((length - 1.5).abs() < 0.1, "{length}");
+    }
+}
 #[test]
 fn dismissing_a_notice_keeps_the_window_open() {
     for small in [true, false] {
@@ -1667,6 +1848,47 @@ fn free_window_picks_the_layout_by_width() {
         assert_eq!(a.p.compact, small, "{size:?}");
         assert_eq!(if small { a.p.compact_size } else { a.p.size }, size);
     }
+}
+
+#[test]
+fn recorded_shortcuts_do_not_trigger_the_window() {
+    use eframe::egui::Event as E;
+    let press = |a: &mut App, key, modifiers| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 660.))),
+            modifiers,
+            events: vec![E::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        let _ = a.a.ctx.clone().run(input, |ctx| a.draw(ctx));
+    };
+    let mut a = mock();
+    a.p.compact = false;
+    a.page = "settings".into();
+    a.record.keys_page = true;
+    pointer_frame(&mut a, Pos2::ZERO, None);
+    for (key, expected) in [(Key::K, "Ctrl+K"), (Key::M, "Ctrl+M")] {
+        a.record.record_key(4);
+        press(&mut a, key, Modifiers::CTRL);
+        assert_eq!(a.record.draft.keys[4], expected);
+        assert!(!a.recording_key() && !a.searching && !a.flip);
+        assert_eq!(a.page, "settings");
+    }
+    // Escape only cancels, and leaving the tool forgets a waiting stop key.
+    a.record.record_key(4);
+    press(&mut a, Key::Escape, Modifiers::NONE);
+    assert_eq!(a.page, "settings");
+    assert_eq!(a.record.draft.keys[4], "Ctrl+M");
+    assert!(!a.recording_key());
+    a.click_session.binding = true;
+    a.go("tools");
+    assert!(!a.recording_key());
 }
 
 #[test]
@@ -2604,4 +2826,40 @@ fn motion_never_hides_or_flashes() {
         last = now;
     }
     assert!(steps >= 4 && last * 100 > open * 98, "{steps} {last} {open}");
+}
+/// Clicks a place on the small display and checks the colours of the sample.
+#[test]
+fn stopwatch_place_is_chosen_by_click() {
+    use eframe::egui::Event as E;
+    let mut a = mock();
+    a.p.en = true;
+    a.p.watch.on = true;
+    a.p.watch.text = [250, 200, 40];
+    a.items = catalog(true);
+    a.selected = a.items.iter().position(|t| t["id"] == "watch").unwrap();
+    a.page = "tool".into();
+    let ctx = a.a.ctx.clone();
+    let size = vec2(980., 860.);
+    let mut tex = HashMap::new();
+    let mut frame = |a: &mut App, events: Vec<E>| {
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+        let out = ctx.run(input, |ctx| a.draw(ctx));
+        if let Some(path) = std::env::var_os("QUANT_POPUP_RENDER") {
+            raster(&ctx, out.clone(), size, &mut tex).save(Path::new(&path).join("watch.png")).unwrap();
+        }
+        out
+    };
+    frame(&mut a, vec![]);
+    let out = frame(&mut a, vec![]);
+    let screen = out.shapes.iter().filter_map(|op| match &op.shape {
+        Shape::Rect(r) if (r.rect.width() / r.rect.height() - 16. / 9.).abs() < 0.01 => Some(r.rect),
+        _ => None,
+    }).next().expect("the small display");
+    let pos = screen.right_bottom() - vec2(30., 20.);
+    let press = |pressed| E::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frame(&mut a, vec![E::PointerMoved(pos)]);
+    frame(&mut a, vec![press(true)]);
+    frame(&mut a, vec![press(false)]);
+    frame(&mut a, vec![]);
+    assert_eq!(a.p.watch.place, [2, 2]);
 }

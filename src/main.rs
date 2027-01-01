@@ -1,4 +1,6 @@
-#![windows_subsystem = "windows"]
+mod accounts;
+mod assistant;
+mod dictation;
 mod capture;
 mod clicker;
 mod connect;
@@ -27,9 +29,13 @@ mod share;
 mod shot;
 mod sorter;
 mod sound;
+mod isolate;
 mod storage;
 mod suite;
 mod tabs;
+mod stopwatch;
+mod desktop;
+mod sidebar;
 mod symbols;
 mod tools;
 mod updates;
@@ -336,6 +342,8 @@ struct Prefs {
     check_updates: bool,
     show_record: bool,
     show_clips: bool,
+    /// The stopwatch on the screen, above other windows.
+    watch: stopwatch::Look,
     quit_on_close: bool,
     favs: HashSet<String>,
     favorite_folders: std::collections::BTreeSet<String>,
@@ -362,6 +370,9 @@ struct Prefs {
     limit: limiter::Settings,
     look: look::Settings,
     shot: shot::Settings,
+    /// Sound lines from apps and microphones to outputs.
+    lines: Vec<mixer::router::Line>,
+    assistant: assistant::Settings,
     /// The version that last ran, to say once that QUANT was updated.
     seen: String,
 }
@@ -386,6 +397,7 @@ impl Default for Prefs {
             greeting: true,
             show_record: true,
             show_clips: false,
+            watch: Default::default(),
             folder,
             quit_on_close: false,
             favs: Default::default(),
@@ -420,6 +432,8 @@ impl Default for Prefs {
             limit: Default::default(),
             look: Default::default(),
             shot: Default::default(),
+            lines: Default::default(),
+            assistant: Default::default(),
             seen: String::new(),
         }
     }
@@ -445,6 +459,8 @@ struct App {
     selected: usize,
     search: String,
     searching: bool,
+    /// The language and the words of every tool.
+    finder: Option<(bool, quant::search::Index)>,
     items: Vec<V>,
     icons: HashMap<String, TextureHandle>,
     deps: std::collections::BTreeMap<&'static str, Vec<&'static str>>,
@@ -468,13 +484,15 @@ struct App {
     hello: bool,
     first: bool,
     sync_visible: bool,
-    clocks: [tools::Clock; 2],
+    countdown: tools::Clock,
+    drag: desktop::Drag,
     display: display::Panel,
     click_session: clicker::Session,
     mixer: mixer::Panel,
     phone: phone::Panel,
     suite: suite::Panel,
     vision: vision::Panel,
+    isolate: isolate::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -486,6 +504,7 @@ struct App {
     /// Switch between the two layouts after this frame.
     flip: bool,
     symbols: symbols::Panel,
+    assistant: assistant::Panel,
     cover: cover::Panel,
     /// Mode and scale of the size limits that Windows currently enforces.
     limits: Option<(bool, bool, f32)>,
@@ -558,6 +577,7 @@ impl App {
             page: String::new(),
             search: String::new(),
             searching: false,
+            finder: None,
             notice: String::new(),
             tool: Default::default(),
             tabs: Default::default(),
@@ -579,13 +599,14 @@ impl App {
             deps: engine::dependencies(),
             first: true,
             sync_visible: autostart_launch(),
-            clocks: Default::default(),
+            countdown: Default::default(),
             display: Default::default(),
             click_session: Default::default(),
             mixer: Default::default(),
             phone: Default::default(),
             suite: Default::default(),
             vision: Default::default(),
+            isolate: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),
@@ -596,13 +617,18 @@ impl App {
             shot: Default::default(),
             flip: false,
             symbols: Default::default(),
+            assistant: Default::default(),
             cover: Default::default(),
             limits: None,
+            drag: Default::default(),
         };
         app.page = "tools".into();
         if app.p.look.start != "tools" && ["favorites", "library", "clipping", "capture"].contains(&app.p.look.start.as_str()) {
             let start = app.p.look.start.clone();
             app.go(&start);
+        }
+        if let Some(id) = desktop::requested() {
+            app.open_id(&id);
         }
         app.a.hub.set_mic_extra(&app.p.mic_extra);
         app.suite.init(&app.p.suite);
@@ -634,8 +660,10 @@ impl App {
         app
     }
     fn events(&mut self) {
+        self.open_requested();
         while let Ok((id, v)) = self.rx.try_recv() {
             match id {
+                "open-tool" => self.open_id(v.as_str().unwrap_or_default()),
                 "mode" if self.preview.is_none() => self.toggle(),
                 "suite" => self.suite_event(v.as_str().unwrap_or_default()),
                 "suite-error" => self.notice = v.as_str().unwrap_or_default().into(),
@@ -731,7 +759,11 @@ impl App {
             self.p.look.corner,
             self.p.look.badge_alpha(),
         );
-        shot::configure(&self.p.shot, self.p.record.sounds);
+        stopwatch::configure(self.p.watch, self.p.en);
+        desktop::configure(&self.a, self.p.en);
+        sidebar::configure(&self.a, self.p.en);
+        shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
+        mixer::router::configure(&self.a, &self.p.lines);
     }
     fn persist(&mut self) {
         // The size changes with every step of a drag. Save it once, at the end.
@@ -817,6 +849,7 @@ impl eframe::App for App {
             }
             capture::typing(false);
             self.narration.idle();
+            self.assistant.idle();
             self.persist();
             return;
         }
@@ -855,6 +888,7 @@ impl eframe::App for App {
         }
         capture::typing(ctx.wants_keyboard_input() && ctx.input(|i| i.focused));
         self.narration.idle();
+        self.assistant.idle();
         self.persist();
         self.first = false;
     }
@@ -942,6 +976,24 @@ fn check_bundle() -> bool {
     }
     true
 }
+/// The window of a QUANT that already runs. The class name comes from winit. Without
+/// it a File Explorer window that shows a folder named QUANT counts as well.
+fn running_window() -> windows_sys::Win32::Foundation::HWND {
+    unsafe { FindWindowW(windows_sys::w!("Window Class"), windows_sys::w!("QUANT")) }
+}
+#[test]
+fn other_windows_named_quant_are_not_quant() {
+    let null = std::ptr::null_mut();
+    unsafe {
+        let other = CreateWindowExW(
+            0, windows_sys::w!("STATIC"), windows_sys::w!("QUANT"), WS_POPUP, 0, 0, 0, 0,
+            null, null, null, std::ptr::null(),
+        );
+        assert!(!other.is_null());
+        assert_ne!(running_window(), other);
+        DestroyWindow(other);
+    }
+}
 fn main() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--limiter")) {
         std::process::exit(limiter::worker());
@@ -949,13 +1001,15 @@ fn main() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(firewall::ARGUMENT)) {
         std::process::exit(firewall::allow());
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(isolate::ARGUMENT)) {
+        std::process::exit(isolate::command());
+    }
     if std::env::args_os().any(|a| a == "--check-package") {
         std::process::exit(if check_bundle() { 0 } else { 2 });
     }
     let title = "QUANT";
-    let wide: Vec<_> = title.encode_utf16().chain([0]).collect();
     unsafe {
-        let mut h = FindWindowW(std::ptr::null(), wide.as_ptr());
+        let mut h = running_window();
         // The installer starts the new version with --updated. A copy that
         // still runs from before the update is closed, so the new one opens.
         if !h.is_null() && std::env::args_os().any(|a| a == "--updated") {
@@ -968,11 +1022,14 @@ fn main() -> eframe::Result {
                 WaitForSingleObject(old, 5000);
                 CloseHandle(old);
             }
-            h = FindWindowW(std::ptr::null(), wide.as_ptr());
+            h = running_window();
         }
         if !h.is_null() {
             if autostart_launch() {
                 return Ok(());
+            }
+            if let Some(id) = desktop::requested() {
+                desktop::hand_over(h, &id);
             }
             ShowWindowAsync(h, SW_RESTORE);
             SetForegroundWindow(h);

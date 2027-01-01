@@ -74,9 +74,9 @@
   {
     "id": "mega",
     "title": "Mega Converter",
-    "sub": "34 formats · batch mode",
+    "sub": "Video, audio, images · 38 formats",
     "type": "file",
-    "tags": "mega converter převod převodník konvertor batch hromadně mp4 mkv mov webm avi m4v ts flv ogv gif mp3 wav flac m4a aac opus ogg aiff wma ac3 caf png jpg webp bmp tiff ico avif tga ppm pdf srt vtt ass video image zvuk titulky",
+    "tags": "mega converter převod převodník konvertor batch hromadně mp4 mkv mov webm avi wmv mpg mpeg m4v 3gp ts mts flv ogv gif mp3 wav flac m4a aac opus ogg aiff wma ac3 caf png jpg webp bmp tiff ico avif tga ppm pdf srt vtt ass video image zvuk titulky",
     "group": "video",
     "category": "media"
   },
@@ -1470,6 +1470,37 @@
     "type": "cover",
     "tags": "privacy screenshot screen share recording block black antiscreenshare obrazovka sdílení záznam černá krytí",
     "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "cut",
+    "title": "Video cutter",
+    "sub": "Keep the parts you want",
+    "type": "cut",
+    "opt": "mp4",
+    "action": "Save clip",
+    "hint": "Split the video and remove what you do not need. The original stays untouched.",
+    "formats": "MP4, MOV, MKV, WebM…",
+    "tags": "cut cutter trim shorten split clip part resolution 1080p 720p export střih stříhat zkrátit video mp4 mkv",
+    "group": "video",
+    "category": "media"
+  },
+  {
+    "id": "isolate",
+    "title": "Isolate",
+    "sub": "Open a program with a second account",
+    "type": "isolate",
+    "tags": "profil ucet druhy vice uctu account second multi instance sandbox profile login discord spravce administrator launcher spustit",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "hash",
+    "title": "Hash generator",
+    "sub": "SHA-256, SHA-512, SHA-1, MD5",
+    "tags": "hash generator hashe otisk textu kontrolní součet checksum sha sha256 sha512 sha1 md5",
+    "type": "quick",
+    "group": "text",
     "category": "other"
   }
 ]

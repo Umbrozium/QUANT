@@ -5,6 +5,14 @@ use windows_sys::Win32::{
     Foundation::HWND, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
 };
 
+/// Banner style of the stopwatch. The text size and both colours follow in the
+/// upper bytes, as the window keeps only this one number.
+const TIME: isize = 4;
+fn time_style(look: &stopwatch::Look) -> isize {
+    let [r, g, b] = look.text;
+    let [br, bg, bb] = look.back;
+    i64::from_le_bytes([TIME as u8, look.size, r, g, b, br, bg, bb]) as isize
+}
 pub fn elapsed(n: u64) -> String {
     format!("{:02}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
 }
@@ -14,15 +22,30 @@ unsafe extern "system" fn draw(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             return DefWindowProcW(h, msg, w, l);
         }
         let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(h, &mut ps);
+        let screen = BeginPaint(h, &mut ps);
         let mut r = RECT::default();
         GetClientRect(h, &mut r);
-        let style = GetWindowLongPtrW(h, GWLP_USERDATA);
-        let bg = CreateSolidBrush(if style == 1 { 0x24205a } else { 0x191510 });
+        // Drawn aside and copied at once, so fast changes do not flicker.
+        let (w, height) = (r.right, r.bottom);
+        let dc = CreateCompatibleDC(screen);
+        let page = CreateCompatibleBitmap(screen, w, height);
+        let empty = SelectObject(dc, page);
+        let data = GetWindowLongPtrW(h, GWLP_USERDATA);
+        let [_, size, red, green, blue, back @ ..] = (data as i64).to_le_bytes();
+        let style = data & 0xff;
+        let bg = CreateSolidBrush(match style {
+            1 => 0x24205a,
+            TIME => u32::from_le_bytes([back[0], back[1], back[2], 0]),
+            _ => 0x191510,
+        });
         FillRect(dc, &r, bg);
         DeleteObject(bg);
         let font = CreateFontW(
-            if style == 0 { -21 } else { -16 },
+            match style {
+                0 => -21,
+                TIME => -i32::from(size),
+                _ => -16,
+            },
             0,
             0,
             0,
@@ -39,7 +62,12 @@ unsafe extern "system" fn draw(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         );
         let old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as _);
-        SetTextColor(dc, if style == 2 { 0xaceb62 } else { 0xffffff });
+        let ink = match style {
+            2 => 0xaceb62,
+            TIME => u32::from_le_bytes([red, green, blue, 0]),
+            _ => 0xffffff,
+        };
+        SetTextColor(dc, ink);
         let mut label = [0u16; 2048];
         let n = GetWindowTextW(h, label.as_mut_ptr(), 2048);
         r.left += 10;
@@ -50,12 +78,18 @@ unsafe extern "system" fn draw(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             | DT_CENTER
             | if style == 0 {
                 DT_WORDBREAK | DT_END_ELLIPSIS
+            } else if style == TIME {
+                0
             } else {
-                DT_SINGLELINE | DT_VCENTER
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS
             };
         DrawTextW(dc, label.as_ptr(), n, &mut r, flags);
         SelectObject(dc, old);
         DeleteObject(font);
+        BitBlt(screen, 0, 0, w, height, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, empty);
+        DeleteObject(page);
+        DeleteDC(dc);
         EndPaint(h, &ps);
         0
     }
@@ -65,6 +99,8 @@ pub struct Banner {
     last: String,
     left: bool,
     alpha: u8,
+    /// Column and row of the stopwatch, 0 to 2 each.
+    place: [u8; 2],
 }
 impl Banner {
     pub fn new() -> Self {
@@ -103,17 +139,26 @@ impl Banner {
                 last: String::new(),
                 left: false,
                 alpha: 232,
+                place: [1, 0],
             }
         }
     }
     /// `corner`: 0 top right, 1 top left, 2 bottom right, 3 bottom left.
     pub fn badge(&mut self, label: &str, style: isize, monitor: RECT, corner: usize, alpha: u8) {
         self.left = corner % 2 == 1;
+        self.fade(alpha);
+        self.show(label, style, monitor, corner < 2)
+    }
+    pub fn time(&mut self, label: &str, look: &stopwatch::Look, monitor: RECT) {
+        self.place = look.place;
+        self.fade((u32::from(look.opacity) * 255 / 100) as u8);
+        self.show(label, time_style(look), monitor, true)
+    }
+    fn fade(&mut self, alpha: u8) {
         if self.alpha != alpha && !self.h.is_null() {
             self.alpha = alpha;
             unsafe { SetLayeredWindowAttributes(self.h, 0, alpha, LWA_ALPHA) };
         }
-        self.show(label, style, monitor, corner < 2)
     }
     pub fn show(&mut self, label: &str, style: isize, monitor: RECT, at_top: bool) {
         if self.h.is_null() {
@@ -125,8 +170,8 @@ impl Banner {
                 DispatchMessageW(&msg);
             }
             let signature = format!(
-                "{style}:{at_top}:{}:{}:{}:{label}",
-                self.left, monitor.left, monitor.top
+                "{style}:{at_top}:{}:{:?}:{}:{}:{label}",
+                self.left, self.place, monitor.left, monitor.top
             );
             if self.last == signature {
                 return;
@@ -161,6 +206,11 @@ impl Banner {
             } else {
                 monitor.bottom - h - 56
             };
+            let (x, y, w, h) = if style & 0xff == TIME {
+                time_place(label, i32::from(style.to_le_bytes()[1]), self.place, monitor)
+            } else {
+                (x, y, w, h)
+            };
             SetWindowLongPtrW(self.h, GWLP_USERDATA, style);
             SetWindowTextW(self.h, text.as_ptr());
             SetWindowPos(
@@ -176,6 +226,19 @@ impl Banner {
             UpdateWindow(self.h);
         }
     }
+}
+/// Left, top, width and height of the stopwatch. All digits of the font are equally wide.
+fn time_place(label: &str, size: i32, [column, row]: [u8; 2], m: RECT) -> (i32, i32, i32, i32) {
+    let longest = label.lines().map(|l| l.chars().count()).max().unwrap_or(0) as i32;
+    let w = (longest * size * 58 / 100 + 24).min(m.right - m.left);
+    let h = label.lines().count() as i32 * size * 143 / 100 + 12;
+    let along = |start: i32, end: i32, length: i32, step: u8, last: i32| match step {
+        0 => start + 18,
+        1 => (start + end - length) / 2,
+        _ => end - length - last,
+    };
+    // The lower row stays above the taskbar.
+    (along(m.left, m.right, w, column, 18), along(m.top, m.bottom, h, row, 56), w, h)
 }
 impl Drop for Banner {
     fn drop(&mut self) {
@@ -222,6 +285,16 @@ pub fn watch(app: AppHandle, settings: Arc<Mutex<Badge>>) {
             }));
         }
     });
+}
+#[test]
+fn stopwatch_stays_on_its_display() {
+    let screen = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+    for (label, size) in [("00:00.00", 14), ("10:00:00.00\nLap 12   00:07.00", 90)] {
+        for place in [[0, 0], [1, 1], [2, 2]] {
+            let (x, y, w, h) = time_place(label, size, place, screen);
+            assert!(x >= -1920 && x + w <= 0 && y >= 0 && y + h <= 1080, "{place:?} {x} {y} {w} {h}");
+        }
+    }
 }
 #[test]
 fn timer_keeps_hours() {

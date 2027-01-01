@@ -94,7 +94,12 @@ pub fn grab(area: RECT, limit: u32) -> Result<image::RgbImage> {
     }
     Ok(img)
 }
-fn recognize(img: &image::RgbImage, lang: &str) -> windows::core::Result<String> {
+/// A line of text and its place in the picture.
+struct Line {
+    text: String,
+    place: RECT,
+}
+fn recognize_words(img: &image::RgbImage, lang: &str) -> windows::core::Result<windows::Media::Ocr::OcrResult> {
     use windows::{
         Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
         Media::Ocr::OcrEngine,
@@ -120,8 +125,42 @@ fn recognize(img: &image::RgbImage, lang: &str) -> windows::core::Result<String>
     } else {
         OcrEngine::TryCreateFromUserProfileLanguages()?
     };
-    let result = engine.RecognizeAsync(&bitmap)?.join()?;
-    let lines = result.Lines()?;
+    engine.RecognizeAsync(&bitmap)?.join()
+}
+/// Whether Windows can read the letters of a language. The languages with Latin
+/// letters can also be read with the text recognition of another one.
+fn readable(lang: &str) -> bool {
+    use windows::{Globalization::Language, Media::Ocr::OcrEngine};
+    !matches!(lang, "uk" | "ru" | "ja" | "ko" | "zh-CN" | "ar")
+        || Language::CreateLanguage(&windows::core::HSTRING::from(lang))
+            .and_then(|language| OcrEngine::IsLanguageSupported(&language))
+            .unwrap_or(false)
+}
+/// Reads the text with the place of each line.
+fn read_lines(img: &image::RgbImage, lang: &str) -> windows::core::Result<Vec<Line>> {
+    let lines = recognize_words(img, lang)?.Lines()?;
+    let mut out = Vec::new();
+    for i in 0..lines.Size()? {
+        let line = lines.GetAt(i)?;
+        let words = line.Words()?;
+        let mut place = RECT { left: i32::MAX, top: i32::MAX, right: 0, bottom: 0 };
+        for j in 0..words.Size()? {
+            let r = words.GetAt(j)?.BoundingRect()?;
+            place = RECT {
+                left: place.left.min(r.X as i32),
+                top: place.top.min(r.Y as i32),
+                right: place.right.max((r.X + r.Width).ceil() as i32),
+                bottom: place.bottom.max((r.Y + r.Height).ceil() as i32),
+            };
+        }
+        if place.right > place.left {
+            out.push(Line { text: line.Text()?.to_string(), place });
+        }
+    }
+    Ok(out)
+}
+pub(super) fn recognize(img: &image::RgbImage, lang: &str) -> windows::core::Result<String> {
+    let lines = recognize_words(img, lang)?.Lines()?;
     let mut out = Vec::new();
     for i in 0..lines.Size()? {
         out.push(lines.GetAt(i)?.Text()?.to_string());

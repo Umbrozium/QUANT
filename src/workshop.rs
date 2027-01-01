@@ -1,5 +1,7 @@
 use crate::engine::{Job, Result, check, err, run, tool};
 pub use crate::split::separate;
+#[cfg(target_os = "macos")]
+pub use crate::split::{check_local_models, local_model_cache};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -12,16 +14,18 @@ use std::{
 fn ff(src: &Path, dir: &Path) -> Command {
     let mut c = Command::new(tool("ffmpeg.exe"));
     c.current_dir(dir)
-        .args(["-nostdin", "-v", "error", "-y", "-i"])
+        .args(["-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i"])
         .arg(src);
     c
 }
-fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64, bool)> {
+pub(crate) fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64, bool)> {
     crate::engine::check(cancel)?;
     let out = crate::engine::hidden(Command::new(tool("ffprobe.exe")))
     .args([
         "-v",
         "error",
+        "-protocol_whitelist",
+        "file,pipe",
         "-show_entries",
         "format=duration:stream=codec_type",
         "-of",
@@ -64,10 +68,16 @@ fn focal(frame: &[u8], prev: &[u8], last: f64) -> f64 {
         last + ((target - last) * 0.55).clamp(-0.15, 0.15)
     }
 }
+// Use the same non-cover stream in motion analysis and the final pass.
+// Automatic selection can favor a larger angle marked as the default.
+const PRIMARY_VIDEO: &str = "0:V:0";
+
 fn track(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<bool> {
     let raw = dir.join("analysis.gray");
     let mut c = ff(src, dir);
     c.args([
+        "-map",
+        PRIMARY_VIDEO,
         "-an",
         "-vf",
         "fps=2,scale=96:54,format=gray",
@@ -111,14 +121,15 @@ pub(crate) fn video(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> R
     if job.kind == "reframe" {
         let pan = job.option == "auto" && track(src, dir, cancel)?;
         let prefix = if pan { "sendcmd=f=pan.txt," } else { "" };
-        let vf = format!(
-            "{}crop@follow=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2',scale=1080:1920:flags=bicubic,setsar=1",
-            prefix
-        );
+        #[cfg(target_os = "macos")]
+        let crop = crate::extras::geometry("vcrop", "tall")?;
+        #[cfg(not(target_os = "macos"))]
+        let crop = "crop@follow=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2'";
+        let vf = format!("{prefix}{crop},scale=1080:1920:flags=bicubic,setsar=1");
         let mut c = ff(src, dir);
         c.args([
             "-map",
-            "0:v:0",
+            PRIMARY_VIDEO,
             "-map",
             "0:a:0?",
             "-vf",
@@ -137,8 +148,13 @@ pub(crate) fn video(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> R
             "160k",
             "-movflags",
             "+faststart",
-        ])
-        .arg(&file);
+        ]);
+        #[cfg(target_os = "macos")]
+        {
+            c.args(crate::engine::OMIT_SOURCE_TAGS);
+            crate::engine::mac_media::preserve_vfr(&mut c, src, dir, cancel)?;
+        }
+        c.arg(&file);
         run(c, dir, cancel)?;
         return Ok(file);
     }
@@ -179,7 +195,7 @@ pub(crate) fn video(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> R
             let mut c = ff(src, dir);
             c.args([
                 "-map",
-                "0:v:0",
+                PRIMARY_VIDEO,
                 "-vf",
                 &vf,
                 "-c:v",
@@ -195,6 +211,9 @@ pub(crate) fn video(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> R
                 "-passlogfile",
                 "fit",
             ]);
+            // Both rate-control passes must use the same frame ordering.
+            #[cfg(target_os = "macos")]
+            crate::engine::mac_media::preserve_vfr(&mut c, src, dir, cancel)?;
             if pass == "1" {
                 c.args(["-an", "-f", "null", "-"]);
             } else {
@@ -210,6 +229,8 @@ pub(crate) fn video(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> R
                         &format!("{sound:.0}"),
                     ]);
                 }
+                #[cfg(target_os = "macos")]
+                c.args(crate::engine::OMIT_SOURCE_TAGS);
                 c.args(["-movflags", "+faststart"]).arg(&file);
             }
             run(c, dir, cancel)?;
@@ -230,6 +251,25 @@ pub struct Scan {
     pub checked: usize,
 }
 /// Changes only the whitespace of valid JSON, so key order and long numbers stay as written.
+/// Checksum of a text in lowercase hex. The shared text tool on every platform.
+pub fn hash(s: &str, kind: &str) -> String {
+    fn hex(sum: impl AsRef<[u8]>) -> String {
+        sum.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    }
+    match kind {
+        "MD5" => hex(md5::Md5::digest(s)),
+        "SHA-1" => hex(sha1::Sha1::digest(s)),
+        "SHA-512" => hex(sha2::Sha512::digest(s)),
+        _ => hex(Sha256::digest(s)),
+    }
+}
+#[test]
+fn hashes_match_the_published_examples() {
+    assert_eq!(hash("abc", "MD5"), "900150983cd24fb0d6963f7d28e17f72");
+    assert_eq!(hash("abc", "SHA-1"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    assert_eq!(hash("abc", "SHA-256"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert!(hash("abc", "SHA-512").starts_with("ddaf35a193617abacc417349ae204131"));
+}
 pub fn format_json(s: &str, pretty: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut depth = 0usize;
@@ -355,6 +395,8 @@ fn fingerprint(p: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Option<Print
             c.current_dir(dir).args(["-nostdin", "-v", "error", "-y"]);
             for fraction in [0.16, 0.5, 0.84] {
                 c.args([
+                    "-protocol_whitelist",
+                    "file,pipe",
                     "-ss",
                     &format!("{:.6}", seconds * fraction),
                     "-threads",
@@ -571,5 +613,43 @@ mod tests {
             }
         }
         assert!(fingerprint(&src, dir, &cancel).unwrap().is_some());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fit_and_reframe_keep_slow_final_frames() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let cancel = AtomicBool::new(false);
+        for (file, filter) in [
+            ("first.mp4", "color=red:s=320x180:r=30:d=1"),
+            ("last.mp4", "color=blue:s=320x180:r=2:d=2"),
+        ] {
+            let mut cmd = Command::new(tool("ffmpeg.exe"));
+            cmd.current_dir(dir).args([
+                "-v", "error", "-f", "lavfi", "-i", filter, "-c:v", "libx264",
+                "-bf", "0", "-video_track_timescale", "90000", file,
+            ]);
+            run(cmd, dir, &cancel).unwrap();
+        }
+        fs::write(dir.join("frames.txt"), b"file first.mp4\nfile last.mp4\n").unwrap();
+        let mut join = Command::new(tool("ffmpeg.exe"));
+        join.current_dir(dir).args([
+            "-v", "error", "-f", "concat", "-i", "frames.txt", "-c", "copy", "source.mp4",
+        ]);
+        run(join, dir, &cancel).unwrap();
+        let src = dir.join("source.mp4");
+        let duration = probe(&src, dir, &cancel).unwrap().0;
+        assert!((duration - 3.).abs() < 0.001);
+        for (kind, option) in [("fit", "1"), ("reframe", "auto")] {
+            let job = Job {
+                kind: kind.into(),
+                source: src.to_string_lossy().into(),
+                option: option.into(),
+            };
+            let dst = video(&job, dir, "mixed-rate", &cancel).unwrap();
+            let out_duration = probe(&dst, dir, &cancel).unwrap().0;
+            assert!((out_duration - duration).abs() < 0.034, "{kind} exported {out_duration}s");
+        }
     }
 }

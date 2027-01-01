@@ -1,0 +1,226 @@
+{
+  "scope": "QUANT 1.25 Build 12 packaged Rust helper, synthetic clip. Separate Swift tests cover the editor.",
+  "helper_sha256": "578003d1d26aaae221ee705ba0286969b5168a17c84aaf05502ceb4831125c66",
+  "job": "cover-video",
+  "option": [
+    false,
+    [
+      [
+        0.075,
+        0.368,
+        0.455,
+        0.557
+      ]
+    ]
+  ],
+  "input": "1280 x 720 H.264, 12 FPS, 2 s, no audio, generated address label with moving progress indicator",
+  "source_unchanged": true,
+  "source_sha256": "db50f3613f0a0e70ae45f1ac3051437def3dddb55ba4751acae557020eca2117",
+  "copy_sha256": "64097a924a46c0384ed933c521fac84249619ddde021e975a5b96eb71c9be1d2",
+  "decoded_stills_at_seconds": 1.0,
+  "original_png_sha256": "3b6eb9f34489512ddb6e975b67c4c0a01b1387af7e7e015f4b7195f852ada9a8",
+  "exported_png_sha256": "31d44394e3928fa8553ca75fd33a2bd43a1c0ed76d9799b340931200bdd9159e",
+  "cover_filter_sha256": "9ec296b833731e680ca13af15207d28cbc523df6085d5e0692997ec8978afe90",
+  "filter_versions": [
+    "a02497c606b4b1e39222a0539a49b61e6e3a9e15",
+    "b4fe47ce95c593990f445efd9f037edda6d59890"
+  ],
+  "filter_scope": "src/engine.rs from fn cover_filter to the end of its closing line, including LF",
+  "method": "Decoded to 8-bit grayscale. Each region is [left, right, top, bottom] in pixels, right and bottom excluded. Address luma maximum below 24. Mean absolute error below 3 per reference region.",
+  "regions": {
+    "address": [
+      100,
+      578,
+      270,
+      397
+    ],
+    "header": [
+      90,
+      770,
+      67,
+      180
+    ],
+    "arrival": [
+      835,
+      1185,
+      225,
+      410
+    ],
+    "progress": [
+      102,
+      1175,
+      490,
+      634
+    ]
+  },
+  "frames": [
+    {
+      "frame": 0,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.2084,
+      "arrival_mean_absolute_luma_error": 0.2261,
+      "progress_mean_absolute_luma_error": 0.127
+    },
+    {
+      "frame": 1,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1953,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1314
+    },
+    {
+      "frame": 2,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1953,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1353
+    },
+    {
+      "frame": 3,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1953,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1367
+    },
+    {
+      "frame": 4,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1954,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1357
+    },
+    {
+      "frame": 5,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1359
+    },
+    {
+      "frame": 6,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.135
+    },
+    {
+      "frame": 7,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1346
+    },
+    {
+      "frame": 8,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1362
+    },
+    {
+      "frame": 9,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1363
+    },
+    {
+      "frame": 10,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1382
+    },
+    {
+      "frame": 11,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1367
+    },
+    {
+      "frame": 12,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1367
+    },
+    {
+      "frame": 13,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1371
+    },
+    {
+      "frame": 14,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1354
+    },
+    {
+      "frame": 15,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1376
+    },
+    {
+      "frame": 16,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1355
+    },
+    {
+      "frame": 17,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1368
+    },
+    {
+      "frame": 18,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1357
+    },
+    {
+      "frame": 19,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1365
+    },
+    {
+      "frame": 20,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1384
+    },
+    {
+      "frame": 21,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.138
+    },
+    {
+      "frame": 22,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1369
+    },
+    {
+      "frame": 23,
+      "address_luma_max": 0,
+      "header_mean_absolute_luma_error": 0.1945,
+      "arrival_mean_absolute_luma_error": 0.2053,
+      "progress_mean_absolute_luma_error": 0.1398
+    }
+  ]
+}

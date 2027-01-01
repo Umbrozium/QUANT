@@ -8,6 +8,8 @@ use windows::{
     core::{Interface, BOOL, GUID, PCWSTR, PWSTR},
 };
 use windows_core::implement;
+#[path = "router.rs"]
+pub mod router;
 type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 use controls::{font, place, tooltip};
@@ -136,6 +138,18 @@ fn inspect_audio() {
 }
 
 // COM objects never cross threads. Presentation data and user commands do.
+/// Sets the volume of the default Windows output and unmutes it.
+/// Never on the window thread, which belongs to another kind of COM apartment.
+pub(super) fn set_master(percent: u32) -> Res<()> {
+    let _com = Apartment::open()?;
+    let device = DeviceEnumerator::new()?.get_default_device(Direction::Render)?;
+    unsafe {
+        let volume: IAudioEndpointVolume = device.as_immdevice().Activate(CLSCTX_ALL, None)?;
+        volume.SetMasterVolumeLevelScalar(percent.min(100) as f32 / 100., std::ptr::null())?;
+        volume.SetMute(false, std::ptr::null())?;
+    }
+    Ok(())
+}
 struct Apartment;
 impl Apartment {
     fn open() -> Res<Self> {
@@ -276,7 +290,7 @@ pub(super) fn processes() -> HashMap<u32, (String, u32)> {
             map.insert(
                 p.th32ProcessID,
                 (
-                    name.trim_end_matches(".exe").to_owned(),
+                    without_exe(&name).to_owned(),
                     p.th32ParentProcessID,
                 ),
             );
@@ -285,6 +299,26 @@ pub(super) fn processes() -> HashMap<u32, (String, u32)> {
         CloseHandle(h);
     }
     map
+}
+/// Program name without the extension. Office and others use an uppercase `.EXE`.
+fn without_exe(name: &str) -> &str {
+    let at = name.len().saturating_sub(4);
+    match name.get(at..) {
+        Some(end) if end.eq_ignore_ascii_case(".exe") => &name[..at],
+        _ => name,
+    }
+}
+#[test]
+fn program_names_ignore_the_case_of_the_extension() {
+    for (name, expected) in [
+        ("chrome.exe", "chrome"),
+        ("OUTLOOK.EXE", "OUTLOOK"),
+        ("Registry", "Registry"),
+        ("žž", "žž"),
+        ("", ""),
+    ] {
+        assert_eq!(without_exe(name), expected);
+    }
 }
 fn contains_process(map: &HashMap<u32, (String, u32)>, root: u32, mut pid: u32) -> bool {
     for _ in 0..64 {
@@ -1651,6 +1685,8 @@ pub struct Panel {
     pending: [bool; 2],
     errors: [String; 2],
     only_active: bool,
+    /// The app mixer shows the lines between apps and outputs.
+    pub lines: bool,
 }
 impl Drop for Panel {
     fn drop(&mut self) {
@@ -1951,6 +1987,15 @@ impl App {
         let en = self.p.en;
         let t = |a, b| tr(en, a, b);
         let p = &mut self.mixer;
+        if !mic {
+            let mut tab = usize::from(p.lines);
+            controls::tabs(ui, "mixer-mode", &mut tab, &[t("Hlasitost", "Levels"), t("Linky", "Lines")]);
+            ui.add_space(if controls::compact(ui) { 7. } else { 10. });
+            p.lines = tab == 1;
+            if p.lines {
+                return router::ui(ui, en, &self.a, &mut self.p.lines);
+            }
+        }
         let i = mic as usize;
         if self.a.hwnd != 0 {
             p.read(mic);
@@ -2993,7 +3038,7 @@ pub(super) fn deck_change(app: &str, delta: i32) -> Res<String> {
     for session in sessions(&out)? {
         if names
             .get(&session.pid)
-            .is_some_and(|(n, _)| n.eq_ignore_ascii_case(app.trim().trim_end_matches(".exe")))
+            .is_some_and(|(n, _)| n.eq_ignore_ascii_case(without_exe(app.trim())))
         {
             unsafe {
                 let target =

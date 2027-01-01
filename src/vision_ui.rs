@@ -1,3 +1,6 @@
+/// The whole display, translated in place.
+#[path = "live.rs"]
+pub mod live;
 #[path = "reader.rs"]
 mod reader;
 #[path = "region.rs"]
@@ -21,7 +24,6 @@ impl Still {
         }
     }
 }
-#[derive(Default)]
 pub struct Panel {
     display: String,
     editing: Option<Rect>,
@@ -42,6 +44,33 @@ pub struct Panel {
     source: String,
     result: String,
     preview: Option<TextureHandle>,
+}
+impl Default for Panel {
+    /// The languages, the display and the permission are the ones from last time.
+    fn default() -> Self {
+        let saved = live::choice();
+        Self {
+            display: saved.display.to_string(),
+            pair: saved.pair,
+            agreed: saved.agreed,
+            editing: None,
+            still: None,
+            file: None,
+            delay: false,
+            due: None,
+            mode: 0,
+            hide_caption: false,
+            detected: String::new(),
+            last_reply: None,
+            writer: Default::default(),
+            job: None,
+            message: String::new(),
+            failed: false,
+            source: String::new(),
+            result: String::new(),
+            preview: None,
+        }
+    }
 }
 fn load_file(path: &Path) -> Result<image::RgbImage> {
     let mut reader = image::ImageReader::open(path)
@@ -170,7 +199,7 @@ impl Panel {
                     t("Snímek", "Image"),
                 ],
             ) {
-                if mode == 1 {
+                if mode == 1 && self.pair.ready() {
                     let reply = self.pair.reply(&self.detected);
                     if self.last_reply.as_ref() != Some(&reply) {
                         self.writer.set_reply(reply.clone());
@@ -228,6 +257,7 @@ impl Panel {
             .changed()
                 && !self.agreed
             {
+                live::stop();
                 self.pause();
                 self.clear();
             }
@@ -235,8 +265,8 @@ impl Panel {
                 ui.colored_label(
                     MUTED,
                     t(
-                        "Snímek zůstane na PC. Při živém překladu se odesílá jen změněný text.",
-                        "Images stay on your PC. Live sends text changes automatically.",
+                        "Snímek zůstane na PC. Živý překlad celé obrazovky odesílá Googlu všechen čitelný text, i soukromý.",
+                        "Images stay on your PC. Live translation of the whole screen sends all readable text to Google, also private text.",
                     ),
                 );
             }
@@ -324,6 +354,48 @@ impl Panel {
                 }
                 let r = row(ui);
                 controls::combo(ui, r, "screen", "", &mut self.display, &screens(en));
+                if translate {
+                    let before = live::choice();
+                    let display = self.display.parse().unwrap_or(0);
+                    live::choose(self.agreed, en, &self.pair, display);
+                    let on = live::running();
+                    // Windows needs the language to read the letters, and Google guesses
+                    // only one language for a whole screen. So it has to be chosen.
+                    let ready = self.pair.ready() && self.pair.source != "auto";
+                    if on.is_some() && (before.pair != self.pair || before.display != display) {
+                        if ready { live::start(&ctx, en) } else { live::stop() }
+                    }
+                    let r = row(ui);
+                    let label = if on.is_some() {
+                        t("Zastavit živý překlad", "Stop live translation")
+                    } else {
+                        t("Překládat celou obrazovku živě", "Translate the whole screen live")
+                    };
+                    let pressed = ui.add_enabled_ui(self.agreed && ready, |ui| controls::button(ui, r, label, on.is_none(), true).clicked()).inner;
+                    if pressed && on.is_some() {
+                        live::stop();
+                    } else if pressed {
+                        live::start(&ctx, en);
+                    }
+                    let failed = live::error();
+                    if let Some(count) = on {
+                        ui.colored_label(green(), format!("{} · {count}", t("Živě, přeložených textů", "Live, translated texts")));
+                    } else if !failed.is_empty() {
+                        ui.colored_label(RED, failed);
+                    } else if !ready {
+                        ui.colored_label(layout::TEXT, t(
+                            "Nejdřív nahoře vyber jazyk originálu a jazyk překladu. Pro celou obrazovku nejde použít Rozpoznat.",
+                            "First choose the original language and the one to translate to above. Detect does not work for the whole screen.",
+                        ));
+                    } else {
+                        ui.colored_label(MUTED, t(
+                            "Překlad leží přímo nad textem a kliknutí propouští. Zkratku nastavíš v Nastavení > Zkratky.",
+                            "The translation lies right over the text and lets clicks through. Set a shortcut in Settings > Keybinds.",
+                        ));
+                    }
+                    ui.add_space(6.);
+                    ui.colored_label(layout::TEXT, t("Nebo jen část obrazovky", "Or only a part of the screen"));
+                }
                 controls::checkbox(
                     ui,
                     &mut self.delay,
@@ -356,7 +428,7 @@ impl Panel {
                     }
                 } else {
                     let r = row(ui);
-                    if controls::button(ui, r, t("Vyfotit obrazovku", "Capture screen"), true, true)
+                    if controls::button(ui, r, t("Vyfotit obrazovku", "Capture screen"), !translate, true)
                         .clicked()
                     {
                         self.due = Some(
@@ -414,7 +486,7 @@ impl Panel {
                     };
                     return;
                 }
-                let allowed = (!translate || self.agreed) && self.job.is_none();
+                let allowed = (!translate || self.agreed && self.pair.ready()) && self.job.is_none();
                 let (single, live) = ui
                     .add_enabled_ui(allowed, |ui| {
                         let live = !file_mode

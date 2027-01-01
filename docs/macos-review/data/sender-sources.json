@@ -1,0 +1,12 @@
+{
+  "source/71/ui/mobile.html": {
+    "commit": "b4fe47ce95c593990f445efd9f037edda6d59890",
+    "path": "ui/mobile.html",
+    "sha256": "66aa0983aa5212e11d4e75b18146fbe7b4d3791e05491b147f878d81a78e6d71"
+  },
+  "source/71/ui/mac-camera.js": {
+    "commit": "b4fe47ce95c593990f445efd9f037edda6d59890",
+    "path": "ui/mac-camera.js",
+    "sha256": "a701dc6341bc5ea7ce027b07e22b416be383101e99f1e0955d192f656b6be938"
+  }
+}

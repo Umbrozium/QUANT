@@ -1,0 +1,79 @@
+{
+  "input_sha256": {
+    "Photo %03d.png": "3597ebc8c3fd749a3908d54eaff3af0b8042caccf5e57facb5472b2f1fa3745c",
+    "Photo.png": "3597ebc8c3fd749a3908d54eaff3af0b8042caccf5e57facb5472b2f1fa3745c"
+  },
+  "tools": {
+    "ffmpeg": "75b03d479ec5a6480f55193f5b414477753aa185880b3b490e3a686ef56c59d4",
+    "ffprobe": "6409c223e3e3076955e35cdcb4aae263e445bf0958c09183edc91c466aaaae70"
+  },
+  "engine_sha256": {
+    "original": "ea5fbfda87ce53ad637f643fd9ab0677b665c74efa709214be4a4a9695dd4001",
+    "native": "578003d1d26aaae221ee705ba0286969b5168a17c84aaf05502ceb4831125c66"
+  },
+  "preset": "webp:normal",
+  "results": {
+    "original": {
+      "Photo %03d.png": {
+        "exit": 1,
+        "files_after_repeat": [],
+        "decoded_rgb_bytes": null,
+        "previous_file_unchanged": null,
+        "sha256": null
+      },
+      "Photo.png": {
+        "exit": 0,
+        "files_after_repeat": [
+          "Images/Photo - QUANT (2).webp",
+          "Images/Photo - QUANT.webp"
+        ],
+        "decoded_rgb_bytes": 9216,
+        "previous_file_unchanged": true,
+        "sha256": "d9fd84a660c43d3f0ae00f99a91776a8f1694c1f8c6ebbfe22159de0d71ef7f2"
+      }
+    },
+    "native": {
+      "Photo %03d.png": {
+        "exit": 0,
+        "files_after_repeat": [
+          "Images/Photo %03d - QUANT (2).webp",
+          "Images/Photo %03d - QUANT.webp"
+        ],
+        "decoded_rgb_bytes": 9216,
+        "previous_file_unchanged": true,
+        "sha256": "d9fd84a660c43d3f0ae00f99a91776a8f1694c1f8c6ebbfe22159de0d71ef7f2"
+      },
+      "Photo.png": {
+        "exit": 0,
+        "files_after_repeat": [
+          "Images/Photo - QUANT (2).webp",
+          "Images/Photo - QUANT.webp"
+        ],
+        "decoded_rgb_bytes": 9216,
+        "previous_file_unchanged": true,
+        "sha256": "d9fd84a660c43d3f0ae00f99a91776a8f1694c1f8c6ebbfe22159de0d71ef7f2"
+      }
+    }
+  },
+  "ffmpeg_control": {
+    "pattern": {
+      "literal_output": false,
+      "files": [
+        "Photo 001 - QUANT.webp"
+      ]
+    },
+    "plain": {
+      "literal_output": true,
+      "files": [
+        "Photo - QUANT.webp"
+      ]
+    },
+    "update": {
+      "literal_output": true,
+      "files": [
+        "Photo %03d - QUANT.webp"
+      ]
+    }
+  },
+  "_scope": "Native #71 release engine and original 1.25 engine compiled on macOS. FFmpeg control results are separate."
+}

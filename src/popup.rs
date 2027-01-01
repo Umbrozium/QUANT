@@ -4,7 +4,8 @@ use controls::{font, place, single_line, tooltip};
 use eframe::egui::ecolor::{
     gamma_u8_from_linear_f32, hsv_from_rgb, linear_f32_from_gamma_u8, rgb_from_hsv,
 };
-use layout::{BG, FIELD, green, LINE, MUTED, PANEL, TEXT, fold, tr};
+use layout::{BG, FIELD, green, LINE, MUTED, PANEL, TEXT, tr};
+use quant::search::fold;
 
 fn language_key() -> Id {
     Id::new("popup-language")
@@ -191,7 +192,7 @@ pub fn combo(
         let mut enter =
             !search && !opening && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         let mut jump = false;
-        let cols = if grid { 6 } else { 1 };
+        let cols = if grid { 7 } else { 1 };
         let delta = ui.input_mut(|i| {
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                 cols as isize

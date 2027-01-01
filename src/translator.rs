@@ -2,7 +2,7 @@ use super::*;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-#[derive(Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Languages {
     pub source: String,
     pub target: String,
@@ -21,6 +21,16 @@ pub struct Translation {
     pub lang: String,
 }
 impl Languages {
+    /// Nothing is chosen yet, as no guess fits everybody.
+    pub fn unset() -> Self {
+        Self { source: String::new(), target: String::new() }
+    }
+    pub fn ready(&self) -> bool {
+        !self.source.is_empty() && !self.target.is_empty()
+    }
+    pub fn name(id: &str, en: bool) -> String {
+        Self::choices(en).into_iter().find(|c| c.0 == id).map(|c| c.1).unwrap_or_default()
+    }
     pub fn reverse(&mut self) {
         if self.source == "auto" {
             self.source = if self.target == "en" { "cs" } else { "en" }.into();
@@ -76,6 +86,13 @@ impl Languages {
     }
     pub fn ui(&mut self, ui: &mut Ui, en: bool, key: &str) {
         let languages = Self::choices(en);
+        // An empty choice only shows what belongs here.
+        let list = |all: &[(String, String)], value: &str, hint: &str| {
+            let hint = value.is_empty().then(|| (String::new(), hint.to_owned()));
+            hint.into_iter().chain(all.iter().cloned()).collect::<Vec<_>>()
+        };
+        let from = list(&languages, &self.source, tr(en, "Jazyk originálu", "Original language"));
+        let to = list(&languages[1..], &self.target, tr(en, "Přeložit do", "Translate to"));
         let before = self.clone();
         let r = ui.allocate_space(vec2(ui.available_width(), 31.)).1;
         let mid = Rect::from_center_size(r.center(), vec2(35., r.height()));
@@ -85,7 +102,7 @@ impl Languages {
             &format!("{key}-from"),
             "",
             &mut self.source,
-            &languages,
+            &from,
         );
         let resp = controls::choice(ui, mid, "", false);
         for dir in [-1.0_f32, 1.] {
@@ -108,7 +125,7 @@ impl Languages {
             &format!("{key}-to"),
             "",
             &mut self.target,
-            &languages[1..],
+            &to,
         );
         if self.source == self.target {
             if before.source == self.source {
@@ -192,10 +209,7 @@ pub struct Writer {
 impl Default for Writer {
     fn default() -> Self {
         Self {
-            pair: Languages {
-                source: "cs".into(),
-                target: "en".into(),
-            },
+            pair: Languages::unset(),
             input: String::new(),
             value: String::new(),
             pending: None,
@@ -246,7 +260,7 @@ impl Writer {
                 Err(e) => self.error = e,
             }
         }
-        let run = agreed && self.pending.is_none() && !self.input.trim().is_empty();
+        let run = agreed && self.pair.ready() && self.pending.is_none() && !self.input.trim().is_empty();
         let enter = edit.has_focus() && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Enter));
         let r = ui.allocate_space(vec2(w, 32.)).1;
         let click = ui
@@ -301,6 +315,18 @@ fn swap_never_targets_auto() {
     let mut l = Languages::default();
     l.reverse();
     assert_eq!((&*l.source, &*l.target), ("cs", "en"));
+}
+
+#[test]
+fn nothing_is_chosen_at_first() {
+    let mut l = Languages::unset();
+    assert!(!l.ready());
+    l.reverse();
+    assert!(l == Languages::unset() && l.reply("de") == l);
+    l.source = "en".into();
+    assert!(!l.ready());
+    l.target = "de".into();
+    assert!(l.ready());
 }
 
 #[test]

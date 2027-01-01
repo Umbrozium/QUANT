@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleName</key><string>QUANT Traffic Filter</string>
+  <key>CFBundleDisplayName</key><string>QUANT Traffic Filter</string>
+  <key>CFBundleIdentifier</key><string>org.quant-community.mac.alpha.traffic-filter</string>
+  <key>CFBundleExecutable</key><string>QUANTTrafficFilter</string>
+  <key>CFBundlePackageType</key><string>SYSX</string>
+  <key>CFBundleShortVersionString</key><string>$(HOST_VERSION)</string>
+  <key>CFBundleVersion</key><string>$(HOST_BUILD)</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSSystemExtensionUsageDescription</key>
+  <string>Limit download speeds for one app or this Mac while a QUANT limit is active.</string>
+  <key>QUANTTrafficGroup</key><string>$(TEAM_ID).org.quant-community.mac.traffic</string>
+  <key>NetworkExtension</key>
+  <dict>
+    <key>NEMachServiceName</key><string>$(TEAM_ID).org.quant-community.mac.traffic.service</string>
+    <key>NEProviderClasses</key>
+    <dict>
+      <key>com.apple.networkextension.filter-data</key><string>DownloadFilter</string>
+    </dict>
+  </dict>
+</dict>
+</plist>

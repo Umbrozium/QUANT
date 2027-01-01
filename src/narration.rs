@@ -1,134 +1,9 @@
 //! Record Voice: tune a microphone, then record narration to WAV for video editing.
 use super::*;
 use layout::{green, LINE, MUTED, RED, tr};
-use std::{
-    collections::VecDeque,
-    io::{BufWriter, Seek, SeekFrom, Write as _},
-    thread,
-};
-
-const RATE: u32 = 48000;
-const FRAME: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
-const MEASURE_SECS: f32 = 5.;
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
-#[serde(default)]
-pub struct Settings {
-    pub mic: String,
-    pub gain: f32,
-    pub denoise: bool,
-    pub low_cut: bool,
-    pub leveler: bool,
-}
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            mic: String::new(),
-            gain: 0.,
-            denoise: true,
-            low_cut: true,
-            leveler: true,
-        }
-    }
-}
-
-fn db(x: f32) -> f32 {
-    20. * x.max(1e-6).log10()
-}
-
-// Gain, 80 Hz low cut, RNNoise, a gentle 3:1 leveler and a soft limiter.
-struct Chain {
-    net: Box<nnnoiseless::DenoiseState<'static>>,
-    last_in: f32,
-    last_out: f32,
-    env: f32,
-}
-impl Chain {
-    fn new() -> Self {
-        Self {
-            net: nnnoiseless::DenoiseState::new(),
-            last_in: 0.,
-            last_out: 0.,
-            env: 0.,
-        }
-    }
-    /// Returns the raw block after the low cut, before gain, for measuring.
-    fn process(&mut self, s: &Settings, frame: &mut [f32; FRAME]) -> [f32; FRAME] {
-        if s.low_cut {
-            let a = 1. / (1. + std::f32::consts::TAU * 80. / RATE as f32);
-            for x in frame.iter_mut() {
-                let y = a * (self.last_out + *x - self.last_in);
-                self.last_in = *x;
-                self.last_out = y;
-                *x = y;
-            }
-        }
-        let raw = *frame;
-        let gain = 10_f32.powf(s.gain.clamp(-20., 30.) / 20.);
-        for x in frame.iter_mut() {
-            *x *= gain;
-        }
-        if s.denoise {
-            let input = frame.map(|x| x * 32768.);
-            let mut clean = [0.; FRAME];
-            self.net.process_frame(&mut clean, &input);
-            *frame = clean.map(|x| x / 32768.);
-        }
-        for x in frame.iter_mut() {
-            if s.leveler {
-                let level = x.abs();
-                self.env += if level > self.env { 0.01 } else { 0.0002 } * (level - self.env);
-                let over = db(self.env) + 24.;
-                let reduce = if over > 0. { over * (2. / 3.) } else { 0. };
-                *x *= 10_f32.powf((6. - reduce) / 20.);
-            }
-            let a = x.abs();
-            if a > 0.89 {
-                *x = x.signum() * (0.89 + 0.1 * ((a - 0.89) / 0.1).tanh());
-            }
-        }
-        raw
-    }
-}
-
-// 16-bit mono PCM. The sizes are written when the recording stops.
-struct Wav {
-    file: BufWriter<fs::File>,
-    path: PathBuf,
-    bytes: u32,
-}
-impl Wav {
-    fn create(path: PathBuf) -> std::io::Result<Self> {
-        let mut file = BufWriter::new(fs::File::create_new(&path)?);
-        file.write_all(b"RIFF\0\0\0\0WAVEfmt ")?;
-        for v in [16u32, 1 | (1 << 16), RATE, RATE * 2, 2 | (16 << 16)] {
-            file.write_all(&v.to_le_bytes())?;
-        }
-        file.write_all(b"data\0\0\0\0")?;
-        Ok(Self {
-            file,
-            path,
-            bytes: 0,
-        })
-    }
-    fn write(&mut self, frame: &[f32]) -> std::io::Result<()> {
-        for x in frame {
-            self.file
-                .write_all(&((x.clamp(-1., 1.) * 32767.) as i16).to_le_bytes())?;
-        }
-        self.bytes += frame.len() as u32 * 2;
-        Ok(())
-    }
-    fn finish(self) -> std::io::Result<PathBuf> {
-        let mut file = self.file.into_inner().map_err(|e| e.into_error())?;
-        file.seek(SeekFrom::Start(4))?;
-        file.write_all(&(36 + self.bytes).to_le_bytes())?;
-        file.seek(SeekFrom::Start(40))?;
-        file.write_all(&self.bytes.to_le_bytes())?;
-        file.sync_all()?;
-        Ok(self.path)
-    }
-}
+pub use quant::narration_core::Settings;
+use quant::narration_core::{Chain, FRAME, MEASURE_SECS, RATE, Wav, db, tune};
+use std::{collections::VecDeque, thread};
 
 #[derive(Default)]
 struct State {
@@ -157,10 +32,16 @@ impl Drop for Worker {
         }
     }
 }
-fn run(mic: &str, alive: &AtomicBool, state: &Mutex<State>) -> Result<()> {
+fn run(mic: &str, hwnd: isize, alive: &AtomicBool, state: &Mutex<State>) -> Result<()> {
     let mut chain = Chain::new();
     let mut mono = Vec::with_capacity(FRAME * 4);
     sound::microphone(mic, alive, |samples: &mut VecDeque<f32>| {
+        // Windows draws no frame for a window in the tray, so the page cannot
+        // close the microphone itself. A running recording goes on.
+        if hwnd != 0 && unsafe { IsWindowVisible(hwnd as _) } == 0 && state.lock().unwrap().writer.is_none() {
+            alive.store(false, SeqCst);
+            return;
+        }
         while samples.len() >= 2 {
             let (l, r) = (samples.pop_front().unwrap(), samples.pop_front().unwrap());
             mono.push((l + r) * 0.5);
@@ -196,27 +77,13 @@ fn run(mic: &str, alive: &AtomicBool, state: &Mutex<State>) -> Result<()> {
     .map_err(|e| e.to_string())
 }
 
-/// Picks a gain from five seconds of normal speech. Speech lands near
-/// -20 dBFS with peaks below -3 dBFS. Returns (gain, denoise, voice, noise).
-fn tune(mut blocks: Vec<f32>, peak: f32) -> Option<(f32, bool, f32, f32)> {
-    if blocks.len() < 50 {
-        return None;
-    }
-    blocks.sort_by(f32::total_cmp);
-    let noise = db(blocks[blocks.len() / 10]);
-    let voice = db(blocks[blocks.len() * 9 / 10]);
-    if voice - noise < 10. {
-        return None;
-    }
-    let gain = ((-20. - voice).min(-3. - db(peak)).clamp(-20., 30.) * 2.).round() / 2.;
-    Some((gain, noise + gain > -60., voice, noise))
-}
-
 #[derive(Default)]
 pub struct Panel {
     devices: Option<mpsc::Receiver<Vec<(String, String, bool)>>>,
     inputs: Vec<(String, String)>,
     worker: Option<Worker>,
+    /// When to open a lost microphone again.
+    retry: Option<Instant>,
     measuring: Option<Instant>,
     shown: bool,
     level: f32,
@@ -239,7 +106,27 @@ impl Panel {
             self.stop();
         }
     }
-    fn start(&mut self, settings: &Settings) {
+    /// Saves the take and lets go of a microphone that has closed, for example
+    /// an unplugged one. The page opens it again once it is back.
+    fn collect(&mut self) {
+        if !self.worker.as_ref().is_some_and(|w| w.thread.as_ref().is_none_or(|t| t.is_finished())) {
+            return;
+        }
+        if let Some(w) = self.worker.take() {
+            let mut s = w.state.lock().unwrap();
+            if !s.error.is_empty() {
+                self.message = std::mem::take(&mut s.error);
+                self.retry = Some(Instant::now() + Duration::from_secs(2));
+            }
+            match s.writer.take().map(Wav::finish).or(s.saved.take()) {
+                Some(Ok(path)) => self.last = Some(path),
+                Some(Err(e)) => self.message = e.to_string(),
+                None => {}
+            }
+        }
+        self.measuring = None;
+    }
+    fn start(&mut self, settings: &Settings, hwnd: isize) {
         let alive = Arc::new(AtomicBool::new(true));
         let state = Arc::new(Mutex::new(State {
             settings: settings.clone(),
@@ -247,7 +134,7 @@ impl Panel {
         }));
         let (a, s, mic) = (alive.clone(), state.clone(), settings.mic.clone());
         let thread = thread::spawn(move || {
-            if let Err(e) = run(&mic, &a, &s) {
+            if let Err(e) = run(&mic, hwnd, &a, &s) {
                 s.lock().unwrap().error = e;
             }
         });
@@ -257,7 +144,8 @@ impl Panel {
             thread: Some(thread),
         });
     }
-    pub fn ui(&mut self, ui: &mut Ui, en: bool, settings: &mut Settings, folder: &Path, real: bool) {
+    pub fn ui(&mut self, ui: &mut Ui, en: bool, settings: &mut Settings, folder: &Path, hwnd: isize) {
+        let real = hwnd != 0;
         let t = |cs, eng| tr(en, cs, eng);
         self.shown = true;
         let width = ui.available_width();
@@ -287,12 +175,17 @@ impl Panel {
         if controls::choice(ui, r.with_min_x(r.right() - 78.), t("Obnovit", "Refresh"), false).clicked() {
             self.devices = None;
         }
+        self.collect();
         let recording = self.recording();
         if settings.mic != before && !recording {
             self.stop();
+            self.retry = None;
         }
         if self.worker.is_none() && real && !settings.mic.is_empty() {
-            self.start(settings);
+            if self.retry.is_none_or(|at| Instant::now() >= at) {
+                self.start(settings, hwnd);
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
         // Read the live state once per frame.
         let mut done = None;
@@ -342,10 +235,7 @@ impl Panel {
             };
         }
         meter(ui, self.level, clipped, en);
-        ui.horizontal(|ui| {
-            ui.label(t("Zesílení", "Gain"));
-            ui.add(Slider::new(&mut settings.gain, -20.0..=30.0).step_by(0.5).suffix(" dB"));
-        });
+        controls::decimal(ui, t("Zesílení (dB)", "Gain (dB)"), &mut settings.gain, -20., 30., 0.5, 1);
         ui.horizontal_wrapped(|ui| {
             controls::checkbox(ui, &mut settings.denoise, t("Potlačit šum", "Noise removal"));
             controls::checkbox(ui, &mut settings.low_cut, t("Odstranit hučení", "Low cut"));
@@ -465,41 +355,18 @@ fn meter(ui: &mut Ui, level: f32, clipped: bool, en: bool) {
 }
 
 #[test]
-fn tune_targets_speech_and_rejects_silence() {
-    let mut blocks = vec![0.001; 100];
-    blocks.extend(vec![0.03; 150]);
-    let (gain, denoise, voice, _) = tune(blocks, 0.2).unwrap();
-    assert!((voice - db(0.03)).abs() < 0.1);
-    assert_eq!(gain, ((-20. - db(0.03)).min(-3. - db(0.2)) * 2.).round() / 2.);
-    assert!(denoise);
-    let mut calm = vec![0.0001; 100];
-    calm.extend(vec![0.03; 150]);
-    assert!(!tune(calm, 0.2).unwrap().1);
-    assert!(tune(vec![0.01; 250], 0.02).is_none());
-    assert!(tune(vec![0.1; 10], 0.5).is_none());
-}
-#[test]
-fn chain_limits_loud_input_and_wav_header_is_valid() {
-    let mut chain = Chain::new();
-    let s = Settings {
-        gain: 30.,
-        denoise: false,
-        ..Default::default()
-    };
-    for _ in 0..20 {
-        let mut frame = [0.8; FRAME];
-        chain.process(&s, &mut frame);
-        assert!(frame.iter().all(|x| x.abs() < 1.));
-    }
+fn an_unplugged_microphone_saves_the_take() {
     let dir = tempfile::tempdir().unwrap();
-    let mut wav = Wav::create(dir.path().join("a.wav")).unwrap();
-    wav.write(&[0.5; FRAME]).unwrap();
-    let bytes = fs::read(wav.finish().unwrap()).unwrap();
-    assert_eq!(bytes.len(), 44 + FRAME * 2);
-    assert_eq!(&bytes[..4], b"RIFF");
-    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 36 + FRAME as u32 * 2);
-    assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), RATE);
-    assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), FRAME as u32 * 2);
+    let state = State { writer: Some(Wav::create(dir.path().join("a.wav")).unwrap()), error: "gone".into(), ..Default::default() };
+    let thread = thread::spawn(|| {});
+    while !thread.is_finished() {
+        thread::yield_now();
+    }
+    let worker = Worker { alive: Default::default(), state: Arc::new(Mutex::new(state)), thread: Some(thread) };
+    let mut p = Panel { worker: Some(worker), ..Default::default() };
+    p.collect();
+    assert!(p.worker.is_none() && !p.recording() && p.retry.is_some());
+    assert_eq!((p.message.as_str(), p.last), ("gone", Some(dir.path().join("a.wav"))));
 }
 #[test]
 #[ignore = "Opens the default microphone for one second"]
@@ -509,7 +376,7 @@ fn records_default_microphone() {
     state.lock().unwrap().writer = Some(Wav::create(dir.path().join("mic.wav")).unwrap());
     let alive = Arc::new(AtomicBool::new(true));
     let (a, s) = (alive.clone(), state.clone());
-    let t = thread::spawn(move || run("", &a, &s));
+    let t = thread::spawn(move || run("", 0, &a, &s));
     thread::sleep(Duration::from_millis(1200));
     alive.store(false, SeqCst);
     t.join().unwrap().unwrap();

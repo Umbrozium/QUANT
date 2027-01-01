@@ -17,61 +17,10 @@ use std::{
 
 type R<T> = std::result::Result<T, String>;
 
-#[derive(Clone, PartialEq, Serialize, Deserialize, Default, Debug)]
-struct Rule {
-    folder: String,
-    ext: String,
-    words: String,
-    exclude: String,
-    group: String,
-    min_mb: u32,
-    days: u32,
-    enabled: bool,
-    ignore: bool,
-}
-impl Rule {
-    fn new(folder: &str, ext: &str, words: &str) -> Self {
-        Self {
-            folder: folder.into(),
-            ext: ext.into(),
-            words: words.into(),
-            group: "none".into(),
-            enabled: true,
-            ..Default::default()
-        }
-    }
-    fn matches(&self, item: &Item) -> bool {
-        let words = |s: &str| {
-            s.split([',', ';'])
-                .map(str::trim)
-                .any(|w| !w.is_empty() && item.key.contains(&w.to_lowercase()))
-        };
-        self.enabled
-            && (self.ext.trim().is_empty()
-                || self.ext.split([',', ';', ' ']).any(|s| {
-                    let ext = s.trim().trim_start_matches("*.").trim_start_matches('.');
-                    !ext.is_empty() && (ext == "*" || ext.eq_ignore_ascii_case(&item.ext))
-                }))
-            && (self.words.trim().is_empty() || words(&self.words))
-            && !words(&self.exclude)
-            && item.stamp.len >= self.min_mb as u64 * 1048576
-            && item.age >= self.days as u64
-    }
-    fn dest(&self, item: &Item) -> String {
-        let mut folder = self.folder.trim().replace('\\', "/");
-        let group = match self.group.as_str() {
-            "year" => item.month.get(..4).unwrap_or(""),
-            "month" => &item.month,
-            "type" => &item.ext,
-            _ => "",
-        };
-        if !group.is_empty() {
-            folder.push('/');
-            folder.push_str(group)
-        }
-        folder
-    }
-}
+#[path = "../sorter_rules.rs"]
+mod rules;
+use rules::Rule;
+
 const PHOTOS: &str = "jpg, jpeg, heic, heif, png, webp, avif, raw, cr2, cr3, arw, nef, dng, bmp, tif, tiff, gif, jxl";
 const GAMES: &str = "steam://rungameid, steam://run/, steamapps, com.epicgames.launcher://apps, epic games, riot games, battle.net, gog galaxy, ubisoft connect, xboxgames, minecraft, roblox, valorant, tarkov, fortnite, counter-strike, league of legends";
 fn defaults(en: bool) -> Vec<Rule> {

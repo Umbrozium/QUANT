@@ -1,0 +1,144 @@
+name: Native macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      media:
+        description: Stage pinned FFmpeg and run media checks on Apple silicon
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.runner }} · ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    # Private copies pay for Mac minutes.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      RUSTUP_TOOLCHAIN: "1.101.0"
+      RUSTUP_AUTO_INSTALL: "0"
+      CARGO_BUILD_JOBS: "2"
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      QUANT_ARCH: ${{ matrix.arch }}
+      QUANT_CHECK_STRINGS: "1"
+      QUANT_WARNINGS_AS_ERRORS: "1"
+      QUANT_SIGN_IDENTITY: "-"
+      QUANT_HELPERS: ""
+      QUANT_FFMPEG: ""
+      QUANT_ONNX: ""
+      SWIFT_JOBS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check host and toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$QUANT_ARCH"
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.3"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = "$RUSTUP_TOOLCHAIN"
+          test "$(cargo --version | cut -d ' ' -f 2)" = "$RUSTUP_TOOLCHAIN"
+          case "$QUANT_ARCH" in
+            arm64) target=aarch64-apple-darwin ;;
+            x86_64) target=x86_64-apple-darwin ;;
+            *) exit 1 ;;
+          esac
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$target"
+
+      - name: Simulate temporary download limits without administrator privileges
+        # Keep the fixture's private Unix socket path short on both runners.
+        run: TMPDIR=/tmp /usr/bin/python3 macos/Tests/TemporaryLimitTests.py -v
+
+      - name: Check shared code and native Rust contracts
+        run: |
+          set -euo pipefail
+          macos/test-rust.sh
+
+      - name: Test packaging and build the native core
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 macos/Tests/ArchitectureTests.py
+          /usr/bin/python3 macos/Tests/BuildTests.py
+          macos/build.sh
+          app=dist/macos/QUANT.app
+          "$app/Contents/MacOS/QUANT" --check-package
+          "$app/Contents/Resources/tools/quant-mac-engine" --version
+          /usr/bin/python3 macos/package.py "$app" dist/macos/QUANT.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QUANT-macOS-${{ matrix.arch }}
+          path: dist/macos/QUANT.zip
+          if-no-files-found: error
+
+      - name: Exercise local tools, launch and phone pages
+        run: |
+          set -euo pipefail
+          app=dist/macos/QUANT.app
+          # The core build omits codecs and models. The translation language
+          # pack and the isolated networkQuality fixture vary by host.
+          node --version
+          /usr/bin/python3 macos/test.py "$app" --jobs 2 --strict \
+            --allow-optional SystemToolsTests --allow-optional OnlineTests --allow-optional FileToolsTests \
+            --allow-optional MediaTests --allow-optional VideoCoverTests --allow-optional ScreenTests
+
+      - name: Test the virtual microphone with a simulated audio host
+        run: macos/VirtualMic/build.sh "$RUNNER_TEMP/virtual-mic"
+
+      - name: Build and inspect the network filter without installing it
+        run: macos/TrafficFilter/build.sh --stage dist/macos/QUANT.app "$RUNNER_TEMP/filter/QUANT.app"
+
+      - name: Check the optional limiter and microphone installer outside the release package
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/limiter-compile"
+          QUANT_EXPERIMENTAL_LIMITER=1 QUANT_MIC_INSTALLER=1 SWIFT_OPT=-Onone macos/build.sh "$out"
+          pkg="$out/QUANT.app/Contents/Resources/QUANTMicrophone.pkg"
+          test -s "$pkg"
+          test "$(plutil -extract QUANTMicPackageSHA256 raw "$out/QUANT.app/Contents/Info.plist")" = "$(shasum -a 256 "$pkg" | cut -d' ' -f1)"
+          test ! -e dist/macos/QUANT.app/Contents/Resources/QUANTMicrophone.pkg
+          test "$(plutil -extract QUANTExperimentalLimiter raw "$out/QUANT.app/Contents/Info.plist")" = true
+          if plutil -extract QUANTExperimentalLimiter raw dist/macos/QUANT.app/Contents/Info.plist >/dev/null 2>&1; then
+            echo "Unexpected experimental limiter flag in the standard package." >&2
+            exit 1
+          fi
+
+      - name: Test decoded media with pinned FFmpeg
+        if: github.event_name == 'workflow_dispatch' && inputs.media && matrix.arch == 'arm64'
+        run: |
+          set -euo pipefail
+          export QUANT_FFMPEG="$RUNNER_TEMP/ffmpeg"
+          /usr/bin/python3 macos/stage-ffmpeg15.py "$QUANT_FFMPEG"
+          # Cargo tests look in the checkout's tools directory first.
+          ln -s "$QUANT_FFMPEG"/tools/{ffmpeg,ffprobe} tools/
+          macos/test-rust.sh --media
+          macos/build.sh dist/media
+          # This app contains both codecs. Stem separation needs separate models.
+          /usr/bin/python3 macos/test.py dist/media/QUANT.app --only FileToolsTests MediaTests VideoCoverTests \
+            --strict --allow-optional MediaTests

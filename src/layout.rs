@@ -1,6 +1,7 @@
 use super::*;
 use controls::{font, tabs};
 use look::Order;
+use quant::search::{self, fold};
 /// Length of a normal move, in seconds. See the lengths in `controls`.
 pub const MOTION: f32 = 0.15;
 pub const BG: Color32 = Color32::from_rgb(11, 11, 14);
@@ -27,6 +28,19 @@ pub fn glass() -> bool {
 }
 pub fn set_glass(on: bool) {
     GLASS.store(on, SeqCst)
+}
+/// The quiet look: groups are told apart by space instead of lines and only the
+/// main action has colour.
+static CALM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn calm() -> bool {
+    CALM.load(SeqCst)
+}
+pub fn set_calm(on: bool) {
+    CALM.store(on, SeqCst)
+}
+/// Borders of cards and lines between rows.
+pub fn line() -> Color32 {
+    if calm() { Color32::TRANSPARENT } else { LINE }
 }
 /// The accent colour. Green unless the user picked another one.
 pub fn green() -> Color32 {
@@ -271,34 +285,6 @@ pub fn choose(ui: &mut Ui, id: &str, label: &str, v: &mut String, choices: &[(St
 fn search_id() -> Id {
     Id::new("tool-search")
 }
-pub(super) fn fold(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'á' => 'a',
-            'č' => 'c',
-            'ď' => 'd',
-            'é' | 'ě' => 'e',
-            'í' => 'i',
-            'ň' => 'n',
-            'ó' => 'o',
-            'ř' => 'r',
-            'š' => 's',
-            'ť' => 't',
-            'ú' | 'ů' => 'u',
-            'ý' => 'y',
-            'ž' => 'z',
-            _ => c,
-        })
-        .collect()
-}
-pub(super) fn matches_query(t: &V, q: &str) -> bool {
-    if q.trim().is_empty() {
-        return true;
-    }
-    let text = fold(&format!("{} {} {}", t["title"], t["tags"], t["sub"]));
-    q.split_whitespace().all(|word| text.contains(word))
-}
 // Keep the scrollbar in the window gutter, outside the clickable cards and stars
 // and inside the edge that resizes the window.
 /// `page` names what is shown. Another page fades in, while `key` may also hold
@@ -476,6 +462,16 @@ impl App {
         self.search.clear();
         self.searching = false;
     }
+    /// Built again after a change of the language.
+    fn index(&mut self) -> &mut search::Index {
+        let items = &self.items;
+        let en = self.p.en;
+        if self.finder.as_ref().is_none_or(|(known, _)| *known != en) {
+            let tools = items.iter().map(|t| ["id", "title", "sub", "tags"].map(|k| t[k].as_str().unwrap_or("")));
+            self.finder = Some((en, search::Index::new(tools)));
+        }
+        &mut self.finder.as_mut().unwrap().1
+    }
     pub fn icon(&self, p: &Painter, key: &str, pos: Pos2, d: f32, c: Color32) {
         if let Some(t) = self.icons.get(key) {
             p.image(
@@ -517,13 +513,13 @@ impl App {
         let active = state.recording || state.replay || state.saving > 0;
         // Reserve a separate activity row above Settings, even at minimum window height.
         let bottom = r.bottom() - if small { 6. } else { 10. };
-        let rows = if state.recording { 8. } else { 7. };
+        let rows = if state.recording { 9. } else { 8. };
         let badge_height = if small { 25. } else { 31. };
         let reserve = if active { badge_height + 10. } else { 0. };
         let pitch = if small {
             30.0_f32
         } else {
-            45.0_f32.min((r.height() - hh - 12.) / 8.)
+            45.0_f32.min((r.height() - hh - 12.) / 9.)
         };
         let h = pitch.min((bottom - r.top() - hh - reserve) / rows);
         let brand = Rect::from_min_size(r.min, vec2(r.width(), hh));
@@ -599,6 +595,7 @@ impl App {
             ("capture", "Záznam", "Record"),
             ("library", "Knihovna", "Library"),
             ("folder", "Výsledky", "Output"),
+            ("assistant", "Asistent", "Assistant"),
             ("settings", "Nastavení", "Settings"),
             ("report", "Nahlásit", "Report"),
             ("language", "Čeština", "English"),
@@ -609,10 +606,10 @@ impl App {
             if id == "capture" && !recording {
                 continue;
             }
-            let y = if i < 5 {
+            let y = if i < 6 {
                 brand.bottom() + h * (if !recording && i > 2 { i - 1 } else { i }) as f32
             } else {
-                bottom - h * (8 - i) as f32
+                bottom - h * (9 - i) as f32
             };
             let rect = Rect::from_min_size(
                 pos2(ox, y),
@@ -625,14 +622,14 @@ impl App {
                 || (id == "tools"
                     && (matches!(self.page.as_str(), "tool" | "clipping")
                         || (self.page == "capture" && !recording)));
-            let color = Color32::from_rgb(205, 205, 214);
+            let color = if calm() && !on { Color32::from_rgb(158, 158, 168) } else { Color32::from_rgb(205, 205, 214) };
             if on {
                 // A resized or rearranged menu moves the pill without a slide.
                 // It slides within a group. Between the two groups it would cross
                 // half of the window and the activity badge, so it fades in.
                 let key = (small, recording, r.height() as i32);
-                let y = controls::glide(ui.ctx(), ui.id().with(("pill", key, i < 5)), rect.top());
-                let shown = controls::enter(ui.ctx(), ui.id().with("pill-group"), (i < 5) as u64);
+                let y = controls::glide(ui.ctx(), ui.id().with(("pill", key, i < 6)), rect.top());
+                let shown = controls::enter(ui.ctx(), ui.id().with("pill-group"), (i < 6) as u64);
                 // At rest it has exactly the place of its row.
                 let y = if y == rect.top() { y } else { controls::snap(ui.ctx(), y) };
                 pill = Some((Rect::from_min_size(pos2(rect.left(), y), rect.size()), shown));
@@ -688,9 +685,10 @@ impl App {
         }
         if let Some((pill, shown)) = pill {
             let p = ui.painter().with_clip_rect(pill.intersect(ui.clip_rect()));
-            p.rect_filled(pill, if small { 6 } else { 9 }, TEXT.gamma_multiply(shown));
+            let fill = if calm() { Color32::from_rgb(38, 38, 44) } else { TEXT };
+            p.rect_filled(pill, if small { 6 } else { 9 }, fill.gamma_multiply(shown));
             // Grey on grey is unreadable, so the ink changes in one step.
-            let ink = if shown < 0.45 { TEXT } else { BG };
+            let ink = if calm() || shown < 0.45 { TEXT } else { BG };
             for (rect, id, center, _, at, galley) in labels {
                 if rect.intersects(pill) {
                     self.icon(&p, id, center, size, ink);
@@ -709,6 +707,7 @@ impl App {
             "library" => tr(en, "Knihovna", "Library"),
             "capture" => tr(en, "Nahrávání", "Recording"),
             "clipping" => tr(en, "Klipování", "Clipping"),
+            "assistant" => tr(en, "Asistent", "Assistant"),
             _ => self.items[self.selected]["title"].as_str().unwrap(),
         }
         .to_owned();
@@ -976,8 +975,8 @@ impl App {
                 }
             }
             if was_enter {
-                let q = fold(&self.search);
-                if let Some(i) = self.items.iter().position(|t| matches_query(t, &q)) {
+                let query = self.search.clone();
+                if let Some(&i) = self.index().find(&query).first() {
                     self.open_tool(i)
                 } else {
                     edit.response.request_focus()
@@ -1272,7 +1271,7 @@ impl App {
                             | "ocr" | "speaker" | "translate",
                         ) => 1,
                         Some("island" | "pulse" | "portal" | "deck" | "pocket") => 1,
-                        Some("disk" | "uninstall" | "sorter" | "filelink" | "clicker" | "screenshot") => 2,
+                        Some("disk" | "uninstall" | "sorter" | "isolate" | "filelink" | "clicker" | "screenshot") => 2,
                         Some("mixer" | "microphone" | "phone") => 2,
                         Some("display") => 2,
                         _ => 3,
@@ -1295,6 +1294,10 @@ impl App {
                         )
                     }),
                     _ => {}
+                }
+                // The best match comes first, whatever the usual order is.
+                if !q.trim().is_empty() {
+                    order = self.index().find(&q).to_vec();
                 }
                 for i in order {
                     let t = &self.items[i];
@@ -1321,9 +1324,6 @@ impl App {
                     }
                     let name = t["title"].as_str().unwrap();
                     let sub = t["sub"].as_str().unwrap();
-                    if !matches_query(t, &q) {
-                        continue;
-                    }
                     if count % n == 0 {
                         row = ui.allocate_space(vec2(ui.available_width(), h)).1;
                     }
@@ -1364,6 +1364,7 @@ impl App {
                         t["group"].as_str().unwrap_or("")
                     };
                     let tint = match group {
+                        _ if calm() => MUTED,
                         "audio" => Color32::from_rgb(240, 185, 119),
                         "video" => Color32::from_rgb(133, 188, 255),
                         "utils" => DEFAULT_ACCENT,
@@ -1383,11 +1384,11 @@ impl App {
                             13,
                             Stroke::new(
                                 1.0_f32,
-                                LINE.lerp_to_gamma(Color32::from_rgb(68, 68, 77), hover),
+                                line().lerp_to_gamma(Color32::from_rgb(68, 68, 77), hover),
                             ),
                             StrokeKind::Inside,
                         );
-                    } else {
+                    } else if !calm() {
                         p.line_segment(
                             [
                                 rect.left_bottom() - vec2(0., 0.5),
@@ -1547,6 +1548,10 @@ impl App {
                         self.open_tool(i);
                         break;
                     }
+                    let id = &id.to_owned();
+                    if res.is_pointer_button_down_on() && res.ctx.input(|i| i.pointer.primary_down()) {
+                        self.hold_card(i);
+                    }
                     let mut hide = false;
                     res.context_menu(|ui| {
                         if ui.button(tr(en, "Otevřít v nové kartě", "Open in a new tab")).clicked() {
@@ -1568,6 +1573,7 @@ impl App {
                                 }
                             });
                         }
+                        self.desktop_menu(ui, i);
                         let hidden = self.p.look.hidden.contains(id);
                         if ui
                             .button(if hidden {
@@ -1710,8 +1716,12 @@ impl App {
         {
             self.library_load()
         }
+        // A shortcut being recorded must reach its field, so Ctrl+K and others wait.
+        let recording_key = self.recording_key();
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.click_session.active() {
+            if recording_key {
+                self.cancel_bind()
+            } else if self.click_session.active() {
                 clicker::click_stop();
             } else if self.delete.is_some() || self.files.rename.is_some() {
                 self.cancel_file_edit();
@@ -1725,7 +1735,7 @@ impl App {
             }
         }
         let small = self.p.compact || ctx.input(|i| i.screen_rect().width() < 580.);
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
+        if !recording_key && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
             if !self.searching {
                 self.go("tools");
                 self.searching = true;
@@ -1741,10 +1751,13 @@ impl App {
                 state.store(ctx, id);
             }
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::M)) {
-            self.toggle()
+        if !recording_key {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::M)) {
+                self.toggle()
+            }
+            self.tab_keys(ctx);
         }
-        self.tab_keys(ctx);
+        self.drop_card(ctx);
         let screen = ctx.input(|i| i.screen_rect().size());
         // Sizes slide with the window instead of jumping at fixed widths.
         let pad = if small { 14. } else { roomy(screen.x, 15., 28.) };
@@ -1865,7 +1878,7 @@ impl App {
             let frame = if card {
                 Frame::new()
                     .fill(PANEL)
-                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .stroke(Stroke::new(1.0_f32, line()))
                     .corner_radius(12)
                     .inner_margin(Margin::symmetric(
                         24,
@@ -1889,6 +1902,7 @@ impl App {
                     "report" => self.report(ui),
                     "capture" | "clipping" => self.record_ui(ui),
                     "library" => self.library_ui(ui),
+                    "assistant" => self.assistant_ui(ui),
                     _ => self.tool_ui(ui),
                 }
                 #[cfg(test)]

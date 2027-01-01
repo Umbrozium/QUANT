@@ -12,6 +12,20 @@ jobs:
           persist-credentials: false
       - name: Check Windows sources
         run: cargo check --locked --all-targets
+      - name: Check link, text, sorter, converter and phone contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The desktop test resolves tools/node.exe just like the Windows app.
+          node --version
+          node -e 'const fs = require("node:fs"); fs.copyFileSync(process.execPath, "tools/node.exe", fs.constants.COPYFILE_EXCL)'
+          checks=(shared_link_contract shared_text_contract shared_sorter_rule_contract converter_choices_match_the_engine paired_loopback_only)
+          log=$(mktemp)
+          trap 'rm -f "$log" tools/node.exe' EXIT
+          cargo test --locked --lib --bin QUANT -- "${checks[@]}" --format pretty --color never | tee "$log"
+          for name in "${checks[@]}"; do
+            grep -Eq "^test .*::${name} [.]{3} ok[[:space:]]*$" "$log" || { echo "No passing contract for $name" >&2; exit 1; }
+          done
       - name: Test capture recovery
         run: cargo test --locked --bin QUANT desktop_access_returns_after_unlock
       - name: Test map layout

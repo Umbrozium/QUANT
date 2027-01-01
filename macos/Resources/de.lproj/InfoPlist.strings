@@ -1,0 +1,5 @@
+"NSMicrophoneUsageDescription" = "Nutze dein Mikrofon zum Mithören oder Aufnehmen. Im Stimmenverzerrer kannst du die Übertragung an ein virtuelles Mikrofon starten.";
+"NSAudioCaptureUsageDescription" = "Mische den Ton ausgewählter Apps, füge einer Aufnahme Mac-Audio hinzu oder sende es mit dem WLAN-Lautsprecher an ein von dir bestätigtes Telefon.";
+"NSScreenCaptureUsageDescription" = "Nimm den Bildschirm auf, teile ihn, erstelle Bildschirmfotos oder lies ausgewählten Text. Der WLAN-Lautsprecher nutzt diese Freigabe nur für den Mac-Ton.";
+"NSLocalNetworkUsageDescription" = "Teile Dateien per Link oder kopple ein Telefon zur Steuerung und zum Streamen. Wer im lokalen Netzwerk den Dateilink hat, kann ihn öffnen.";
+"NSAccessibilityUsageDescription" = "Wiederhole Klicks oder Tastendrücke, betätige ausgewählte Schaltflächen oder sende Eingaben von einem freigegebenen Telefon.";

@@ -27,8 +27,7 @@ cargo build --release --bin quant-linux
 ./target/release/quant-linux
 ```
 
-Always name the binary: a plain `cargo build` also tries to build the Windows
-application.
+Name `quant-linux` to build just the Linux application and keep the path used by the packaging scripts.
 
 ### AppImage
 
@@ -88,6 +87,7 @@ names automatically.
 | `tesseract` | Live OCR and Live Translator OCR | distro package `tesseract` plus language data (e.g. `tesseract-data-eng`, `tesseract-data-ces` on Arch; `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-ces` on Debian/Ubuntu), or `tools/tesseract` |
 | `pactl`, `parec`, `pacat` | App mixer, Microphone, AI Voice Changer, Virtual Microphone, Wi-Fi Speaker | `pulseaudio-utils` (Debian/Ubuntu, Fedora) or `libpulse` (Arch); works with PipeWire and PulseAudio |
 | `gpu-screen-recorder` | Recording and Clipping, Virtual Display on Wayland | distro package, AUR or its upstream build. X11 sessions fall back to `ffmpeg` |
+| `gst-launch-1.0`, `gst-inspect-1.0` | A new monitor in Virtual Display on KDE Plasma and GNOME | `gstreamer1.0-tools`, `gstreamer1.0-plugins-good`, `gstreamer1.0-pipewire` (Debian/Ubuntu), `gst-plugins-good`, `gst-plugin-pipewire` (Arch) or `gstreamer1-plugins-good`, `pipewire-gstreamer` (Fedora) |
 | `grim` | Screenshot fallback without a working portal | distro package (wlroots compositors) |
 | `curl` | Internet speed, Voice Split model download | `curl` |
 | `nft`, `pkexec` | Limiter | `nftables` and `polkit` |
@@ -110,7 +110,7 @@ Check the setup without opening a window:
 | --- | --- |
 | `--list-tools` | List all catalog entries with their Linux support status |
 | `--run <tool> <source> [option]` | Run a tool from the shell and print result paths |
-| `--trigger <action>` | Control the running app: `record`, `replay`, `clip` or `screenshot` |
+| `--trigger <action>` | Control the running app: `record`, `replay`, `clip`, `screenshot` or `open` |
 | `--check-package` | Verify catalogs and runtime tools (exit code 2 when incomplete) |
 | `--version`, `--help` | Version / usage |
 
@@ -179,8 +179,9 @@ them to the freedesktop trash.
   Windows; translation uses the bundled Node helper `ui/translate.cjs`.
   Images stay on the PC; only recognized text is sent to Google after consent.
   Live mode refreshes the selected region roughly every 650 ms and shows the
-  translated text in QUANT (there is no floating overlay above other windows
-  yet).
+  translated text in QUANT and as subtitles floating above other windows. The
+  subtitles let clicks through and can be switched off before going live; see
+  [Floating subtitles](#floating-subtitles).
 - **Record Voice** captures through ALSA/`cpal` with the same DSP chain as
   Windows (gain, low-cut, RNNoise noise suppression, leveler, limiter, 5-second
   auto-tune) and writes 48 kHz WAV files. No external recorder or `ffmpeg`
@@ -204,24 +205,86 @@ them to the freedesktop trash.
   removed when the tool stops.
 - **Virtual Microphone**, **Remote Touchpad**, **Virtual Display** and **Wi-Fi
   Speaker** use the same HTTPS bridge as Virtual Camera.
+- **Virtual Display** shows an existing monitor or adds a new one, which works
+  like any other monitor of the desktop. Hyprland and sway add it directly and
+  its pictures come through `wlr-screencopy`. KDE Plasma and GNOME add it
+  through the ScreenCast portal and ask first. The new monitor is removed when
+  the tool stops, and also when QUANT exits, crashes or is killed.
 - **Auto clicker** picks its points on a screenshot. Esc or F6 stops it, and it
   does not start when it cannot read a keyboard to see those keys.
-- **Display colour** sets gamma ramps through RandR on X11 and
-  `wlr-gamma-control` on wlroots-style compositors and Hyprland.
+- **Display colour** has two parts, tone curves and digital vibrance:
+
+  | Desktop | Curves | Vibrance |
+  | --- | --- | --- |
+  | Hyprland | `wlr-gamma-control` | `decoration:screen_shader`, per monitor |
+  | Sway and similar | `wlr-gamma-control` | – |
+  | GNOME (Wayland) | mutter's `DisplayConfig` over D-Bus | – |
+  | KDE Plasma 6 (Wayland) | an ICC profile set with `kscreen-doctor` | the same profile |
+  | X11 | RandR gamma | the driver's `CTM` property, or `nvidia-settings` |
+
+  Everything returns when QUANT ends, also after a crash: a small second
+  process (`quant-linux --display-guard`) runs while colours are on and puts
+  back what was there. It leaves alone what another app or you changed since.
+  On Hyprland the shader is set again after a reload of the configuration.
 - **Uninstaller** removes desktop apps through pacman, apt, dnf, zypper or
   Flatpak. It shows what the package manager would remove and asks before
   doing it; leftover user files go to the trash.
-- **Limiter** caps the download speed of one app. A helper started through
-  `pkexec` finds the app's local ports and adds an nftables table for them. The
-  table is removed when the limit is switched off or QUANT exits.
+- **Limiter** caps the download speed, the upload speed or both for one app. A
+  helper started through `pkexec` finds the app's local ports and adds nftables
+  tables for them. Uploads are limited on the network interfaces (kernel 5.16 or
+  newer; older systems use the output hook, where calls may see send errors).
+  The tables are removed when the limit is switched off, the app or QUANT exits,
+  or the helper is killed.
+- **Tray icon** uses StatusNotifierItem, which Waybar (module `tray`), KDE Plasma
+  and most panels show; GNOME needs the AppIndicator extension. A click opens the
+  window and the menu has Open, Save clip, Screenshot, Output and Quit. While a
+  panel shows the icon, closing the window leaves QUANT running with its
+  recording, clips and limiter; this can be switched off in Settings. Without
+  such a panel closing the window quits, and if the panel disappears for 10
+  seconds the window comes back. Starting QUANT again also opens the running one.
+
+### Floating subtitles
+
+| Desktop | How they are shown |
+| --- | --- |
+| Hyprland, Sway and other wlroots-style compositors, KDE Plasma and COSMIC on Wayland | a layer-shell surface on the overlay layer, above fullscreen windows |
+| X11 | a window outside the window manager's control; it is see-through when a compositor runs |
+| GNOME on Wayland | the same X11 window through XWayland, because GNOME has no layer-shell |
+| No layer-shell and no XWayland | not shown; QUANT says so and keeps the translation in its own window |
+
+- Linux cannot keep a window out of screenshots, so the subtitles go to a strip
+  outside the selected region: the bottom of the screen, else the top, else
+  right next to the region. When the region leaves no free strip, the top
+  strip is painted over before OCR and **text under the subtitles is not
+  read**, so leave some room when you select.
+- They appear on the monitor that holds the region, up to three lines, and
+  long text keeps its newest part. Arabic, Hebrew and other right-to-left
+  languages need a font that has their letters, such as Noto Sans Arabic.
+- After a monitor change they disappear until you capture the screen again.
+- The surface is called `quant-captions`, for compositor layer rules.
+
 
 ## Limits
 
-- Display colour does not work on GNOME and KDE Wayland sessions, which do not
-  let apps set a gamma ramp. Digital vibrance is not available.
-- Virtual Display mirrors an existing monitor; it does not add a new one.
-- Limiter covers downloads only.
-- There is no tray icon and no floating translator overlay.
+- Display colour:
+  - Vibrance is not available on Sway, on GNOME Wayland sessions and with X11
+    drivers that have neither `CTM` nor `nvidia-settings`.
+  - On Hyprland, screenshots of a whole monitor include the vibrance. The
+    hardware cursor does not, nor does a fullscreen game with
+    `render:direct_scanout` on (it is off by default). A screen shader of your
+    own stays, and vibrance is off while it is set.
+  - Hyprland and Sway give the curves to one app at a time, so gammastep or
+    wlsunset must be closed first. hyprsunset works together with QUANT.
+  - KDE needs `kscreen-doctor` (package `libkscreen`, on Ubuntu
+    `libkscreen-bin`) and ignores the profile while HDR is on. A profile of
+    your own is replaced while QUANT runs and returns afterwards.
+- Virtual Display adds a new monitor only on Hyprland, sway, KDE Plasma and
+  GNOME (Wayland). On X11 and other compositors it only shows an existing
+  monitor. KDE Plasma picks the size itself. Accept its dialog with the mouse:
+  Plasma 6.7 starts the display twice after the Enter key and no picture comes.
+- Limiter lets about one second of traffic through at full speed after a pause
+  or a change of the limit.
+- The tray menu has no "Switch size", because the Linux window has one layout.
 
 ## Linux integration
 
@@ -258,12 +321,12 @@ them to the freedesktop trash.
 | `src/main.rs` and its modules | Windows application, unchanged |
 | `src/linux_main.rs` | Entry point of `quant-linux`; an empty stub on Windows |
 | `src/linux_app.rs` | Linux egui front-end, CLI helpers and UI tests |
-| `src/linux/*.rs` | Linux tool modules included by `linux_app.rs` |
+| `src/linux/*.rs` | Linux tool modules included by `linux_app.rs`, including floating subtitles in `caption*.rs` |
 | `packaging/linux` | Desktop entry and AppImage script |
 | `src/lib.rs` and its modules | Shared engine (`engine.rs`, `extras.rs`, `mega.rs`, `pictures.rs`, `split.rs`, `workshop.rs`, `system.rs`) |
 | `src/system.rs` | Platform modules: Windows Registry/Shell APIs, Linux freedesktop implementations |
 | `build.rs` | C++/WinRT capture and Windows libraries are compiled only on Windows |
-| `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled; non-Windows `cpal`/`libc` for audio capture and filesystem stats, `zbus` for the desktop screenshot portal; shared `rcgen` for the mobile bridge |
+| `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled; non-Windows `cpal`/`libc` for audio capture and filesystem stats, `zbus` for the desktop screenshot portal, `cosmic-text` for subtitles, `ksni` for the tray icon; shared `rcgen` for the mobile bridge |
 
 The Windows application keeps its original module tree, commands and behavior:
 `cargo check --all-targets`, `sestavit.ps1` and the existing Windows tests

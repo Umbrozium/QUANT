@@ -8,10 +8,11 @@ async function exercise(cfg,mode){
   try{
     write({...cfg,script:null,mode});
     const {url,obs}=await next(),origin=new URL(url).origin;
-    let api=url,revision;
+    let api=url,revision,policy;
     const get=(op,data='',status=200,id='c'.repeat(32),source=origin,headers={})=>new Promise((resolve,reject)=>{
       const req=http.request(op?api+op:url,{method:op?'POST':'GET',headers:{Origin:source,'X-QUANT':id,...headers},ca:cfg.cert},r=>{
         revision=r.headers['x-revision'];
+        if(!op)policy=r.headers['content-security-policy'];
         const parts=[];r.on('data',x=>parts.push(x));r.on('end',()=>{if(r.statusCode!==status)reject(Error(op+' '+r.statusCode));else resolve(Buffer.concat(parts))});
       });req.on('error',reject);req.end(data);
     });
@@ -27,7 +28,16 @@ async function exercise(cfg,mode){
       cfg.previous=route;
     }
     api=origin+route;
-    new Function(page.split('<script>')[1].split('</script>')[0]);
+    const tag=page.match(/<script nonce="([a-zA-Z0-9_-]+)">/);
+    assert.ok(tag && tag[1].length>=22);
+    assert.ok(policy.includes("script-src 'nonce-"+tag[1]+"'"));
+    assert.ok(!policy.includes('worker-src blob:'));
+    new Function(page.split(tag[0])[1].split('</script>')[0]);
+    assert.ok(!(await get('')).toString().includes(tag[0]));
+    const moduleStatus=()=>new Promise((resolve,reject)=>{
+      http.get(api+'pcm.js',{ca:cfg.cert},r=>{r.resume(); resolve(r.statusCode)}).on('error',reject)
+    });
+    assert.equal(await moduleStatus(),403);
     await get('get','',403);
     await get('pair','',403,'c'.repeat(32),'https://example.invalid');
     const code=(await get('pair')).toString();
@@ -38,6 +48,7 @@ async function exercise(cfg,mode){
     assert.equal((await get('pair')).toString(),code);
     write({allow:code});assert((await next()).ready);
     assert.equal((await get('pair')).toString(),'ok');
+    assert.equal(await moduleStatus(),mode==='wifimic'?200:403);
     await get('get','',409,'b'.repeat(32));
     if(mode==='deck'){
       write({deck:{page:0,title:'Test',keys:[{name:'Clip',icon:'C'}]}});
@@ -83,6 +94,9 @@ async function exercise(cfg,mode){
       const jpg=Buffer.from(cfg.jpeg,'base64');
       await get('put',jpg);assert.equal((await next()).jpeg,cfg.jpeg);
       assert.equal((await fetch(obs)).status,200);
+      const generation=async()=> (await fetch(obs+'/status')).headers.get('x-stream-generation');
+      const first=await generation();
+      assert.ok(first);
       assert.deepEqual(Buffer.from(await (await fetch(obs+'/frame')).arrayBuffer()),jpg);
       const feed=await fetch(obs+'/stream');
       assert.match(feed.headers.get('content-type'),/multipart\/x-mixed-replace/);
@@ -96,6 +110,16 @@ async function exercise(cfg,mode){
       })();
       for(let i=0;i<30;i++)await get('put',jpg);
       await get('clear');assert.equal(await consume,30);assert.equal((await fetch(obs+'/frame')).status,204);
+      // The next camera can be live before a viewer observes an empty status.
+      await get('put',jpg);
+      const current=await generation();
+      assert.notEqual(current,first);
+      assert.equal((await fetch(obs+'/stream?g='+first)).status,404);
+      const restarted=await fetch(obs+'/stream?g='+current);
+      assert.equal(restarted.status,200);
+      await get('put',jpg);
+      await get('clear');
+      assert.match(Buffer.from(await restarted.arrayBuffer()).toString('latin1'),/--quantframe/);
     }else{
       await get('put',Buffer.from([1,0,2,0]));assert.equal((await next()).pcm,'AQACAA==');
     }

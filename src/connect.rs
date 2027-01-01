@@ -40,14 +40,12 @@ fn actions(msg: &V) -> Vec<INPUT> {
     let delta = |k: &str| msg[k].as_i64().unwrap_or_default().clamp(-300, 300) as i32;
     match msg["k"].as_str().unwrap_or_default() {
         "move" => list.push(mouse(MOUSEEVENTF_MOVE, delta("x"), delta("y"), 0)),
-        "left" => list.extend([
-            mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0),
-            mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0),
-        ]),
-        "right" => list.extend([
-            mouse(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0),
-            mouse(MOUSEEVENTF_RIGHTUP, 0, 0, 0),
-        ]),
+        side @ ("left" | "right") => {
+            // from clicker.rs: keeps a tap the main click for left-handed users
+            let (down, up) =
+                clicker::button_flags(clicker::Button::parse(side), clicker::buttons_swapped());
+            list.extend([mouse(down, 0, 0, 0), mouse(up, 0, 0, 0)]);
+        }
         "up" => list.push(mouse(MOUSEEVENTF_WHEEL, 0, 0, 120)),
         "down" => list.push(mouse(MOUSEEVENTF_WHEEL, 0, 0, -120)),
         "text" => {

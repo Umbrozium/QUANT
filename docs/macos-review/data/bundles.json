@@ -1,0 +1,490 @@
+{
+  "71": {
+    "total": 337860819,
+    "helpers": 273617816,
+    "models": 52477733,
+    "core": 11765270,
+    "files": {
+      "Contents/Info.plist": {
+        "group": "core",
+        "bytes": 1905,
+        "sha256": "979734392cf358025686601bbd2c432cf45b98e4a38ba8fc38752b2d0d98e747"
+      },
+      "Contents/MacOS/QUANT": {
+        "group": "core",
+        "bytes": 6154352,
+        "sha256": "4cd0f323288aeb3fd183ac5de3bfa13d3d4b1339e8c91f65e770cdb0a8bc652e"
+      },
+      "Contents/Resources/QUANT.icns": {
+        "group": "core",
+        "bytes": 307273,
+        "sha256": "b35af805d223237261f1546891a1959ea69797a5d9a5ae2ca060fee20132a43f"
+      },
+      "Contents/Resources/build-inputs.sha256": {
+        "group": "core",
+        "bytes": 65,
+        "sha256": "e21fb53c0a0cccf1176c44ec0812e27930f5c9a3b7bc4afd8f4df3c70332834f"
+      },
+      "Contents/Resources/de.lproj/Catalog.strings": {
+        "group": "core",
+        "bytes": 20664,
+        "sha256": "c382cf9003d4af2bb41ba88e4d621e65f52ffacfbe4137d4a775bea14eba42f0"
+      },
+      "Contents/Resources/de.lproj/InfoPlist.strings": {
+        "group": "core",
+        "bytes": 870,
+        "sha256": "d371ae050a6fa2a81484ed6b881f0829abc2da35ed6cef393120d6cc4060a2a5"
+      },
+      "Contents/Resources/de.lproj/Localizable.strings": {
+        "group": "core",
+        "bytes": 186292,
+        "sha256": "4140ec4610a7a3633ec98e94ec177a6114b6ab8854b6d4873a3f9b91e1e66b21"
+      },
+      "Contents/Resources/de.lproj/Phone.strings": {
+        "group": "core",
+        "bytes": 3946,
+        "sha256": "0ac8d1dea09791dec77109040b6f81fbf05a396e0835619e1f2f0dc02be36a7b"
+      },
+      "Contents/Resources/en.lproj/Localizable.strings": {
+        "group": "core",
+        "bytes": 82,
+        "sha256": "fe02377bceff5bc3250e6040b2b005beaf141a62690160a424305f77c0577226"
+      },
+      "Contents/Resources/lib/libSvtAv1Enc.4.dylib": {
+        "group": "helpers",
+        "bytes": 3080912,
+        "sha256": "ddfef8f8049c2ed16a03dbfb7e8f2e4cc99476004fcbf49d0876d7702829051d"
+      },
+      "Contents/Resources/lib/libavcodec.63.dylib": {
+        "group": "helpers",
+        "bytes": 9925616,
+        "sha256": "305a47392f0ea396d392a1e67e87c77766d4290ba004f030ba6e435f40900f6b"
+      },
+      "Contents/Resources/lib/libavdevice.63.dylib": {
+        "group": "helpers",
+        "bytes": 132224,
+        "sha256": "6dfa0e223a799a3d8a02d76aa8c0446a53e4eebbb9d8b27f663e94669fd4a3db"
+      },
+      "Contents/Resources/lib/libavfilter.12.dylib": {
+        "group": "helpers",
+        "bytes": 3063152,
+        "sha256": "119947196a032db5b14987e5921a90d45fae1afb73d207958740d592a3fa2928"
+      },
+      "Contents/Resources/lib/libavformat.63.dylib": {
+        "group": "helpers",
+        "bytes": 2477216,
+        "sha256": "3ebec2e8354012ae451ed852bedffa09042f864a169c3a6b1b194d8c5ff9c11c"
+      },
+      "Contents/Resources/lib/libavutil.61.dylib": {
+        "group": "helpers",
+        "bytes": 657296,
+        "sha256": "6f67ed7ec646993d6da4d4449bbb1084714fde2f5a380320afef7081b8d273b8"
+      },
+      "Contents/Resources/lib/libcrypto.4.dylib": {
+        "group": "helpers",
+        "bytes": 4924784,
+        "sha256": "b2fa9edd45085e7891d1899a627a512f5a8da1f83f50948f89ed51a2ebcc515f"
+      },
+      "Contents/Resources/lib/libdav1d.7.dylib": {
+        "group": "helpers",
+        "bytes": 841920,
+        "sha256": "12661df4f0f5a59aa8aa787dc96c862186bc25cbe56aa406aa2389bb6f0cd1a0"
+      },
+      "Contents/Resources/lib/liblzma.5.dylib": {
+        "group": "helpers",
+        "bytes": 166496,
+        "sha256": "cc2837184bd21ec22053ecfdc1d6e3bbef907219acc020426afe8db1936a53a4"
+      },
+      "Contents/Resources/lib/libmp3lame.0.dylib": {
+        "group": "helpers",
+        "bytes": 251296,
+        "sha256": "eb319574a041a9277ab7431a10058d0c444a3309ebf62e088e15beac8da057db"
+      },
+      "Contents/Resources/lib/libmpg123.0.dylib": {
+        "group": "helpers",
+        "bytes": 286704,
+        "sha256": "403b20f2b4eacd0a9ff89f888ac8c2285801a3b668bf281e360894190842f4cc"
+      },
+      "Contents/Resources/lib/libopus.0.dylib": {
+        "group": "helpers",
+        "bytes": 355760,
+        "sha256": "6b05f9dd48e22f57fd46b711c46c17ef1b3619647dc016dcc46c5ade6d01ba84"
+      },
+      "Contents/Resources/lib/libssl.4.dylib": {
+        "group": "helpers",
+        "bytes": 1007072,
+        "sha256": "35d862ab8084845b2741dc5853f05233bd407f027fd4afb9406aa141d0311dc1"
+      },
+      "Contents/Resources/lib/libswresample.7.dylib": {
+        "group": "helpers",
+        "bytes": 119472,
+        "sha256": "3b2fcee32f3104a52efa627022988e9e4cb6d6891c1ec66f384ff1e4d0668b4b"
+      },
+      "Contents/Resources/lib/libswscale.10.dylib": {
+        "group": "helpers",
+        "bytes": 750480,
+        "sha256": "ab1d6cec3208a497aa7229566db0dd2c752d89caeb6a06411f4e9a80167160ee"
+      },
+      "Contents/Resources/lib/libvmaf.3.dylib": {
+        "group": "helpers",
+        "bytes": 895856,
+        "sha256": "fa197962076644293b56457e40d3fdd79548b1d1b86628a21171ab9a4c130b9f"
+      },
+      "Contents/Resources/lib/libvpx.12.dylib": {
+        "group": "helpers",
+        "bytes": 1754208,
+        "sha256": "715520e650cb6d7b35cb10a59cb865146740f0f93361fd35d66f5f55b7c39e1b"
+      },
+      "Contents/Resources/lib/libx264.165.dylib": {
+        "group": "helpers",
+        "bytes": 1256304,
+        "sha256": "19586643729f7ae115dcd38f028b8d34e6e4e5fd6a85cd657ce733237585fb76"
+      },
+      "Contents/Resources/lib/libx265.224.dylib": {
+        "group": "helpers",
+        "bytes": 7774816,
+        "sha256": "e700a04d3b6e48e802d7ea0fb18d41110cbc83bad87ae31fc633d5313fb12df6"
+      },
+      "Contents/Resources/licenses/FFmpeg/README.txt": {
+        "group": "core",
+        "bytes": 2491,
+        "sha256": "57192759e003cc82f9bcc449fc9de87559a661219aec233dcac11cde47708a03"
+      },
+      "Contents/Resources/licenses/FFmpeg/bottles.json": {
+        "group": "core",
+        "bytes": 5105,
+        "sha256": "ba25fc94f7250ecdca5c8a421e61ec38ed45b98c0880ae833a1fed7446736356"
+      },
+      "Contents/Resources/licenses/FFmpeg/codecs.txt": {
+        "group": "core",
+        "bytes": 31020,
+        "sha256": "c981e80d532272e4ca44b46f1c44432e1bccba10beab887e63bb9ec7a97ddf86"
+      },
+      "Contents/Resources/licenses/FFmpeg/dav1d-1.5.5/COPYING": {
+        "group": "core",
+        "bytes": 1317,
+        "sha256": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5"
+      },
+      "Contents/Resources/licenses/FFmpeg/decoders.txt": {
+        "group": "core",
+        "bytes": 28995,
+        "sha256": "7b6fed160a1d706f982ff796f18fe226737a30f6a8b69ded5c17599e9e3efe0d"
+      },
+      "Contents/Resources/licenses/FFmpeg/encoders.txt": {
+        "group": "core",
+        "bytes": 11073,
+        "sha256": "b8a4c00799495566520bd616607b131b76b809e10b8b76e9b822f608e9fa4970"
+      },
+      "Contents/Resources/licenses/FFmpeg/ffmpeg-9.1_1/COPYING.GPLv2": {
+        "group": "core",
+        "bytes": 18092,
+        "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+      },
+      "Contents/Resources/licenses/FFmpeg/ffmpeg-9.1_1/COPYING.GPLv3": {
+        "group": "core",
+        "bytes": 35147,
+        "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      },
+      "Contents/Resources/licenses/FFmpeg/ffmpeg-9.1_1/COPYING.LGPLv2.1": {
+        "group": "core",
+        "bytes": 26517,
+        "sha256": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30"
+      },
+      "Contents/Resources/licenses/FFmpeg/ffmpeg-9.1_1/COPYING.LGPLv3": {
+        "group": "core",
+        "bytes": 7651,
+        "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+      },
+      "Contents/Resources/licenses/FFmpeg/ffmpeg-9.1_1/LICENSE.md": {
+        "group": "core",
+        "bytes": 4352,
+        "sha256": "e6dc72d5665a1ebd6dcc841de59278dad4ca77ecc47b03f1064a55c3e9ea8bb8"
+      },
+      "Contents/Resources/licenses/FFmpeg/filters.txt": {
+        "group": "core",
+        "bytes": 34675,
+        "sha256": "f6ee0606ab614f14908751f3c1652e0f3802c907670f2bcd7cae561ead57a320"
+      },
+      "Contents/Resources/licenses/FFmpeg/lame-4.1/COPYING": {
+        "group": "core",
+        "bytes": 25281,
+        "sha256": "e64f9c5a18f56828c10a575df13ade641aa3af4512a7afe6c411256943b57aaf"
+      },
+      "Contents/Resources/licenses/FFmpeg/lame-4.1/LICENSE": {
+        "group": "core",
+        "bytes": 503,
+        "sha256": "5c1f8d44f1eacbea3e1c31ff6ee11a4e1690ccbed4ee4af16de3b6eb61dc69a8"
+      },
+      "Contents/Resources/licenses/FFmpeg/libvmaf-3.2.1/LICENSE": {
+        "group": "core",
+        "bytes": 2833,
+        "sha256": "a6fdb51d02b9dfe198e55534bb8047fe6d756eda117f4ff83de98f92c1952710"
+      },
+      "Contents/Resources/licenses/FFmpeg/libvpx-1.17.0/AUTHORS": {
+        "group": "core",
+        "bytes": 9579,
+        "sha256": "8a98b560e5314713550e6d3ba2d8acf3ef54dfc870fc448bef08a7c57648a0bd"
+      },
+      "Contents/Resources/licenses/FFmpeg/libvpx-1.17.0/LICENSE": {
+        "group": "core",
+        "bytes": 1537,
+        "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615"
+      },
+      "Contents/Resources/licenses/FFmpeg/minimum-macos.txt": {
+        "group": "core",
+        "bytes": 5,
+        "sha256": "39d58423edb09d65a37fed2ac5b84cfd0d17b3583decb0c640bb4fee26bbe13a"
+      },
+      "Contents/Resources/licenses/FFmpeg/mpg123-1.34.1/AUTHORS": {
+        "group": "core",
+        "bytes": 9435,
+        "sha256": "f924e9dd185b88ccabe9373b7ff074d3a284b1c197613256186335e83d6bd50f"
+      },
+      "Contents/Resources/licenses/FFmpeg/mpg123-1.34.1/COPYING": {
+        "group": "core",
+        "bytes": 40718,
+        "sha256": "c22482728a634a8dfdb4ff72a96d4c1ed64cd8f3e79335c401751ac591609366"
+      },
+      "Contents/Resources/licenses/FFmpeg/openssl@4-4.1.1/AUTHORS.md": {
+        "group": "core",
+        "bytes": 1022,
+        "sha256": "b9f638dfc06b59c2d3b808186c3b30f713805a5db390f5b77b1703ac58acb83e"
+      },
+      "Contents/Resources/licenses/FFmpeg/openssl@4-4.1.1/LICENSE.txt": {
+        "group": "core",
+        "bytes": 10175,
+        "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
+      },
+      "Contents/Resources/licenses/FFmpeg/opus-1.6.1/AUTHORS": {
+        "group": "core",
+        "bytes": 239,
+        "sha256": "f9fd849e652219ce98e008303370b352d37663d0ffb27b8dc514ad93c9c7438b"
+      },
+      "Contents/Resources/licenses/FFmpeg/opus-1.6.1/COPYING": {
+        "group": "core",
+        "bytes": 1945,
+        "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+      },
+      "Contents/Resources/licenses/FFmpeg/svt-av1-4.3.0/LICENSE-BSD2.md": {
+        "group": "core",
+        "bytes": 1316,
+        "sha256": "c582fcbeb9cf972a60d298bfaf41dc5adff2dd14208946edcb9bb56a281e8438"
+      },
+      "Contents/Resources/licenses/FFmpeg/svt-av1-4.3.0/LICENSE.md": {
+        "group": "core",
+        "bytes": 1709,
+        "sha256": "0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6"
+      },
+      "Contents/Resources/licenses/FFmpeg/x264-r3222/AUTHORS": {
+        "group": "core",
+        "bytes": 1999,
+        "sha256": "783150c1bef404fc7140924f3006eff27c940ea73ef38b3bc76fcb9c173229a5"
+      },
+      "Contents/Resources/licenses/FFmpeg/x264-r3222/COPYING": {
+        "group": "core",
+        "bytes": 17992,
+        "sha256": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+      },
+      "Contents/Resources/licenses/FFmpeg/x265-4.4/COPYING": {
+        "group": "core",
+        "bytes": 18120,
+        "sha256": "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49"
+      },
+      "Contents/Resources/licenses/FFmpeg/xz-5.8.5/AUTHORS": {
+        "group": "core",
+        "bytes": 2146,
+        "sha256": "01e6df90d71d591f4307db3f397a5a4fac93b18533f5a3862156f1a0a7dc8610"
+      },
+      "Contents/Resources/licenses/FFmpeg/xz-5.8.5/COPYING": {
+        "group": "core",
+        "bytes": 3119,
+        "sha256": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8"
+      },
+      "Contents/Resources/licenses/FFmpeg/xz-5.8.5/COPYING.0BSD": {
+        "group": "core",
+        "bytes": 607,
+        "sha256": "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1"
+      },
+      "Contents/Resources/licenses/FFmpeg/xz-5.8.5/COPYING.GPLv2": {
+        "group": "core",
+        "bytes": 17984,
+        "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+      },
+      "Contents/Resources/licenses/FFmpeg/xz-5.8.5/COPYING.GPLv3": {
+        "group": "core",
+        "bytes": 35149,
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+      },
+      "Contents/Resources/licenses/FFmpeg/xz-5.8.5/COPYING.LGPLv2.1": {
+        "group": "core",
+        "bytes": 26419,
+        "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+      },
+      "Contents/Resources/licenses/FFmpeg-LICENSE.txt": {
+        "group": "core",
+        "bytes": 35147,
+        "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      },
+      "Contents/Resources/licenses/LICENSE": {
+        "group": "core",
+        "bytes": 1086,
+        "sha256": "4dd27f0ca6c9b5b637992c31cb07af932a677f5b667bf1e24337ff2111245fa6"
+      },
+      "Contents/Resources/licenses/QUANT-Helper-Sources.txt": {
+        "group": "core",
+        "bytes": 1669,
+        "sha256": "9ec158926fd5b7c15545aebda2c3417ad299ad249ec7c588bedcb881cdf0e450"
+      },
+      "Contents/Resources/licenses/QUANT-Voice-Split-Sources.txt": {
+        "group": "core",
+        "bytes": 1974,
+        "sha256": "5a40e7fbaad569667a25c418b3d4fe2d7e592372d20c202ef9e44f836b015928"
+      },
+      "Contents/Resources/licenses/Spleeter-LICENSE.txt": {
+        "group": "core",
+        "bytes": 1075,
+        "sha256": "b15e40c921ec6fe997e0d88ddab9c26fb915bebbbb9496530d3f98f317d4325a"
+      },
+      "Contents/Resources/licenses/THIRD_PARTY.md": {
+        "group": "core",
+        "bytes": 3275,
+        "sha256": "3f665d8f2b0d67192a67ab1bb88eda96a43ef59a11ab500de339909bb5f86098"
+      },
+      "Contents/Resources/licenses/nnnoiseless-LICENSE.txt": {
+        "group": "core",
+        "bytes": 1612,
+        "sha256": "26e8aae6fb3622e281d8d99aa7ba0df8ef3a83465d8717f2e4cacbcbed8efc92"
+      },
+      "Contents/Resources/licenses/node-LICENSE.txt": {
+        "group": "core",
+        "bytes": 156381,
+        "sha256": "1566d3e45ef9276ddbf693d9eb7e4fa60d25261c13f9feebb800158294d88cc8"
+      },
+      "Contents/Resources/licenses/onnxruntime-LICENSE.txt": {
+        "group": "core",
+        "bytes": 1073,
+        "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+      },
+      "Contents/Resources/licenses/onnxruntime-ThirdPartyNotices.txt": {
+        "group": "core",
+        "bytes": 334795,
+        "sha256": "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270"
+      },
+      "Contents/Resources/licenses/sherpa-onnx-LICENSE.txt": {
+        "group": "core",
+        "bytes": 11358,
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      "Contents/Resources/licenses/yt-dlp-GPL-3.0.txt": {
+        "group": "core",
+        "bytes": 35149,
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+      },
+      "Contents/Resources/licenses/yt-dlp-LICENSE.txt": {
+        "group": "core",
+        "bytes": 1211,
+        "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+      },
+      "Contents/Resources/licenses/yt-dlp-THIRD_PARTY_LICENSES.txt": {
+        "group": "core",
+        "bytes": 245018,
+        "sha256": "510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584"
+      },
+      "Contents/Resources/tools/ffmpeg": {
+        "group": "helpers",
+        "bytes": 441776,
+        "sha256": "82977fa85fad0a4a0760fab17c58f74799556e79815a7b12de4bbe57e99e07aa"
+      },
+      "Contents/Resources/tools/ffprobe": {
+        "group": "helpers",
+        "bytes": 252016,
+        "sha256": "d136514036a1be3fd39cc5398407826f35fff087de49d8d7e1f1e443a1332086"
+      },
+      "Contents/Resources/tools/libonnxruntime.dylib": {
+        "group": "helpers",
+        "bytes": 47589736,
+        "sha256": "51c5a25a3dfafd74f62f403e6e0dc7881d97c0e627c703a4d9548c5677abc8fd"
+      },
+      "Contents/Resources/tools/node": {
+        "group": "helpers",
+        "bytes": 147683328,
+        "sha256": "7bc30ef77e903a8c55b5a37593066215598f18069d0f054d4b90db5011749470"
+      },
+      "Contents/Resources/tools/quant-mac-engine": {
+        "group": "core",
+        "bytes": 3492976,
+        "sha256": "578003d1d26aaae221ee705ba0286969b5168a17c84aaf05502ceb4831125c66"
+      },
+      "Contents/Resources/tools/quant-mac-pdf": {
+        "group": "core",
+        "bytes": 144928,
+        "sha256": "8ad8308a2cb81cd972fb1dc65bf010c6e8a516bd6bf02e52cbc7adf50f4f20e3"
+      },
+      "Contents/Resources/tools/sherpa-onnx-spleeter-2stems-int8/accompaniment.int8.onnx": {
+        "group": "models",
+        "bytes": 26238869,
+        "sha256": "53a96a0d1520b45b8f3cc53262e3725defb686fc3a17490932f050721f4583f1"
+      },
+      "Contents/Resources/tools/sherpa-onnx-spleeter-2stems-int8/vocals.int8.onnx": {
+        "group": "models",
+        "bytes": 26238864,
+        "sha256": "6e9721864c0c1a6d86eaae92de71637b2daeb3df769c9c536053b46be8dd10aa"
+      },
+      "Contents/Resources/tools/yt-dlp": {
+        "group": "helpers",
+        "bytes": 37929376,
+        "sha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+      },
+      "Contents/Resources/ui/bridge.cjs": {
+        "group": "core",
+        "bytes": 22290,
+        "sha256": "252f28cd944b14a5176771b9a6762ad1345cd039a4bcdc252e11ee197d166086"
+      },
+      "Contents/Resources/ui/converter.json": {
+        "group": "core",
+        "bytes": 940,
+        "sha256": "8459e5c55ff238dcbdaf40599226b51dc1b1556d3898d9364c3c4ba56cae71a9"
+      },
+      "Contents/Resources/ui/en.json": {
+        "group": "core",
+        "bytes": 40693,
+        "sha256": "c70a141db5b812f3522d80edfcc41e3785be78aff50d5107a26bcba0a6cd0e2e"
+      },
+      "Contents/Resources/ui/icons.json": {
+        "group": "core",
+        "bytes": 14279,
+        "sha256": "1adfed3b988c00199b2648ce3afa364b1750130fdfedb9947213f447c4d5b00f"
+      },
+      "Contents/Resources/ui/mac-camera.js": {
+        "group": "core",
+        "bytes": 18869,
+        "sha256": "a701dc6341bc5ea7ce027b07e22b416be383101e99f1e0955d192f656b6be938"
+      },
+      "Contents/Resources/ui/mac-mirror.js": {
+        "group": "core",
+        "bytes": 6185,
+        "sha256": "81ed79488bd98bbb7cf1ca7e3c3389878ac88070e953e49218aa1b23e290a423"
+      },
+      "Contents/Resources/ui/mark.png": {
+        "group": "core",
+        "bytes": 1106,
+        "sha256": "9ed873797e7802ce2c5651a8e9184185c77185a708766ae4ffdb291d16346120"
+      },
+      "Contents/Resources/ui/mobile.html": {
+        "group": "core",
+        "bytes": 46103,
+        "sha256": "66aa0983aa5212e11d4e75b18146fbe7b4d3791e05491b147f878d81a78e6d71"
+      },
+      "Contents/Resources/ui/symbols.json": {
+        "group": "core",
+        "bytes": 7259,
+        "sha256": "df2abf35b3f306e3918295d5e7991b224de8c938f4f27df4a4956393e5392372"
+      },
+      "Contents/_CodeSignature/CodeResources": {
+        "group": "core",
+        "bytes": 27103,
+        "sha256": "d1c14e06bfd33035a768e644ae0052609a1b16b51782568db87302bb307692be"
+      }
+    }
+  }
+}

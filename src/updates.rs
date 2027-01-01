@@ -16,10 +16,12 @@ pub struct Panel {
     pub updated: bool,
 }
 /// What changed in this version, shown once after the update.
-const NEWS: [(&str, &str); 3] = [
-    ("V Oblíbených si vytvoř složky a pravým tlačítkem do nich zařaď nástroje.", "Create folders in Favorites and right-click tools to organize them."),
-    ("Spoj obrázky do PDF nebo ve Snímku z videa zakryj část záznamu.", "Combine images into a PDF or cover part of a recording in Video frame."),
-    ("Mapa disku umí zobrazit velikost na disku. V nastavení můžeš změnit chování křížku a hustotu skla.", "Disk map can show allocated space. Settings let you change the close button and glass tint."),
+const NEWS: [(&str, &str); 5] = [
+    ("Asistent odpoví na otázky a po potvrzení otevře nástroj, spustí nebo zavře program.", "The assistant answers questions and, once you confirm, opens tools and starts or closes programs."),
+    ("Postranní lišta a ikony na ploše mají tvoje nástroje vždy po ruce. Lištu zapneš v Nastavení.", "A side bar and desktop icons keep your tools at hand. Turn the side bar on in Settings."),
+    ("Živý překladač umí překládat celou obrazovku přímo na místě.", "Live Translator can translate the whole screen in place."),
+    ("Nové nástroje na střih videa a hash. Text z obrazovky zkopíruješ zkratkou.", "New video cutter and hash tools. Copy text from the screen with a shortcut."),
+    ("Zkratky fungují i s numerickou klávesnicí.", "Shortcuts work with the number pad too."),
 ];
 fn version(s: &str) -> Option<[u32; 3]> {
     let v = s.strip_prefix('v').unwrap_or(s);

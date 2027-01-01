@@ -11,7 +11,10 @@ const URL_CHARS: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMER
     .remove(39);
 use base64::{Engine, engine::general_purpose::STANDARD};
 use layout::*;
+use quant::mega::{formats, shared_formats};
 use rand::{Rng, rngs::OsRng, seq::SliceRandom};
+#[path = "cut.rs"]
+mod cut;
 #[derive(Default)]
 pub struct Form {
     started: bool,
@@ -25,6 +28,7 @@ pub struct Form {
     photo: Option<Photo>,
     col: Option<[[u8; 3]; 2]>,
     quality: String,
+    height: String,
     combine_pdf: bool,
     paper: String,
     orientation: String,
@@ -42,7 +46,6 @@ struct Photo {
 pub struct Clock {
     since: Option<Instant>,
     elapsed: Duration,
-    laps: Vec<String>,
     mins: u64,
 }
 fn paint([r, g, b]: [u8; 3]) -> Color32 {
@@ -53,7 +56,7 @@ fn hex([r, g, b]: [u8; 3]) -> String {
 }
 fn rgb(s: &str) -> Option<[u8; 3]> {
     let s = s.trim().trim_start_matches('#');
-    if s.len() == 6 && s.is_ascii() {
+    if s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
         let x = u32::from_str_radix(s, 16).ok()?;
         Some([(x >> 16) as _, (x >> 8) as _, x as _])
     } else {
@@ -82,6 +85,10 @@ fn lum(col: [u8; 3]) -> f32 {
             }
         })
         .sum()
+}
+/// Rounds away binary noise, so 4.1 GB is 4100000000 B and not 4099999999.9999995 B.
+fn tidy(n: f64) -> f64 {
+    format!("{n:.14e}").parse().unwrap_or(n)
 }
 fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
     let mut lines: Vec<_> = s.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
@@ -156,6 +163,7 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
                 STANDARD.encode(s.as_bytes())
             }
         }
+        "hash" => quant::workshop::hash(s, m),
         "urlencode" => {
             if m == "Decode" {
                 percent_encoding::percent_decode_str(s)
@@ -208,7 +216,7 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
             units
                 .iter()
                 .enumerate()
-                .map(|(i, u)| format!("{} {u}", x / 1000_f64.powi(i as i32)))
+                .map(|(i, u)| format!("{} {u}", tidy(x / 1000_f64.powi(i as i32))))
                 .collect::<Vec<_>>()
                 .join("\n")
         }
@@ -243,28 +251,6 @@ fn combo(ui: &mut Ui, label: &str, v: &mut String, choices: &str) {
 }
 fn extension(file: &Path) -> String {
     file.extension().unwrap_or_default().to_string_lossy().to_lowercase()
-}
-/// What the converter offers for one kind of file.
-fn formats(ext: &str) -> &'static str {
-    let has = |s: &str| s.split_whitespace().any(|x| x == ext);
-    if has("png jpg jpeg webp bmp tiff tif ico avif tga ppm pgm pbm jfif jpe apng") {
-        "png jpg webp bmp tiff ico avif tga ppm pdf"
-    } else if has("mp3 wav flac m4a aac opus ogg aiff aif wma ac3 caf mp2 oga amr ape alac mka") {
-        "mp3 wav flac m4a aac opus ogg aiff wma ac3 caf"
-    } else if has("srt vtt ass ssa") {
-        "srt vtt ass"
-    } else {
-        "mp4 mkv mov webm avi m4v ts flv ogv gif mp3 wav flac m4a aac opus ogg aiff wma ac3 caf png jpg webp bmp tiff ico avif tga ppm pdf srt vtt ass"
-    }
-}
-/// Formats every selected file can be converted to. Empty when there is none.
-fn shared_formats(files: &[PathBuf]) -> String {
-    let first = files.first().map(|p| extension(p)).unwrap_or_default();
-    formats(&first)
-        .split(' ')
-        .filter(|f| files.iter().all(|p| formats(&extension(p)).split(' ').any(|x| x == *f)))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 /// Document actions that work for every selected file.
 fn shared_actions(files: &[PathBuf], en: bool) -> Vec<(String, String)> {
@@ -347,6 +333,7 @@ fn quick(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
         "lines" => "Unique Trim Sort",
         "units" => "MB B KB GB TB",
         "b64" | "urlencode" => "Encode Decode",
+        "hash" => "SHA-256 SHA-512 SHA-1 MD5",
         "password" => "ABC123! ABC123",
         _ => "",
     };
@@ -566,7 +553,9 @@ fn quick(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
 }
 fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     let small = controls::compact(ui);
-    let running = c.since.is_some();
+    let watch = stopwatch::now();
+    let laps = if count { vec![] } else { watch.laps() };
+    let running = if count { c.since.is_some() } else { watch.running() };
     if c.mins == 0 {
         c.mins = 5
     }
@@ -574,7 +563,10 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         ui.add_enabled_ui(!running, |ui| {
             ui.columns(4, |cols| {
                 for (col, m) in cols.iter_mut().zip([1, 5, 10, 25]) {
-                    if action_cell(col, &format!("{m} min"), c.mins == m) {
+                    // White marks a choice. Green is only for the action, here Start.
+                    let size = vec2(col.available_width(), if controls::compact(col) { 34. } else { 44. });
+                    let r = col.allocate_space(size).1;
+                    if controls::choice(col, r, &format!("{m} min"), c.mins == m).clicked() {
                         c.mins = m;
                         c.elapsed = Duration::ZERO
                     }
@@ -587,7 +579,11 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
             }
         });
     }
-    let mut elapsed = c.elapsed + c.since.map(|v| v.elapsed()).unwrap_or_default();
+    let mut elapsed = if count {
+        c.elapsed + c.since.map(|v| v.elapsed()).unwrap_or_default()
+    } else {
+        watch.at(Instant::now())
+    };
     let total = Duration::from_secs(c.mins * 60);
     if count && elapsed >= total {
         elapsed = total;
@@ -611,11 +607,10 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         if count {
             101.
         } else {
-            if c.laps.is_empty() { 188. } else { 107. }
+            107.
         }
     } else {
-        (ui.available_height() - if count { 80. } else { 100. })
-            .clamp(170., if count { 260. } else { 308. })
+        (ui.available_height() - if count { 80. } else { 280. }).clamp(170., 260.)
     };
     let r = ui.allocate_space(vec2(w, height)).1;
     ui.painter().rect(
@@ -662,16 +657,18 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     if running {
         ui.ctx().request_repaint_after(Duration::from_millis(32));
     }
-    ui.columns(if count { 2 } else { 3 }, |cols| {
-        let text = if c.since.is_some() {
+    ui.columns(if count { 2 } else { 4 }, |cols| {
+        let text = if count && c.since.is_some() || !count && running {
             tr(en, "Pauza", "Pause")
-        } else if !elapsed.is_zero() && !d.is_zero() {
+        } else if !elapsed.is_zero() && !d.is_zero() && (count || !watch.ended()) {
             tr(en, "Pokračovat", "Resume")
         } else {
             "Start"
         };
         if primary(&mut cols[0], text) {
-            if c.since.take().is_some() {
+            if !count {
+                stopwatch::press(stopwatch::Key::Toggle)
+            } else if c.since.take().is_some() {
                 c.elapsed = elapsed
             } else {
                 if count && d.is_zero() {
@@ -687,16 +684,26 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
                 })
                 .inner
         {
-            c.laps.push(s);
+            stopwatch::press(stopwatch::Key::Lap);
+        }
+        if !count {
+            let on = !elapsed.is_zero() && !watch.ended();
+            let stop = cols[2].add_enabled_ui(on, |u| action_cell(u, "Stop", false)).inner;
+            if stop {
+                stopwatch::press(stopwatch::Key::Stop);
+            }
         }
         if action_cell(cols.last_mut().unwrap(), "Reset", false) {
+            if !count {
+                return stopwatch::press(stopwatch::Key::Reset);
+            }
             *c = Clock {
                 mins: c.mins,
                 ..Default::default()
             }
         }
     });
-    for (i, lap) in c.laps.iter().enumerate().rev() {
+    for (i, (lap, total)) in laps.iter().enumerate().rev() {
         let r = ui.allocate_space(vec2(w, if small { 30. } else { 40. })).1;
         ui.painter().rect_filled(r, 7, FIELD);
         ui.painter().text(
@@ -709,9 +716,17 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         ui.painter().text(
             r.right_center() - vec2(12., 0.),
             Align2::RIGHT_CENTER,
-            lap,
+            stopwatch::text(*lap),
             controls::font(14., true),
             TEXT,
+        );
+        // The total time at the end of this lap.
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            stopwatch::text(*total),
+            controls::font(13., false),
+            MUTED,
         );
     }
 }
@@ -864,8 +879,99 @@ struct FramePreview {
     updated: Option<Instant>,
     pending: Option<mpsc::Receiver<(u64, Option<f64>, Option<ColorImage>)>>,
     texture: Option<TextureHandle>,
+    /// The parts that the cutter keeps.
+    parts: Option<cut::Parts>,
 }
 impl FramePreview {
+    /// Loads the picture at `at` (in hundredths of a second) and draws it into `r`.
+    fn show(&mut self, ui: &mut Ui, path: &Path, r: Rect, at: u64, en: bool) {
+        if self.at != Some(at) {
+            self.at = Some(at);
+            self.updated = Some(Instant::now());
+            // The last picture stays until the new one is there.
+        }
+        if let Some(changed) = self.updated
+            && self.pending.is_none()
+        {
+            let wait = Duration::from_millis(170).saturating_sub(changed.elapsed());
+            if !wait.is_zero() {
+                ui.ctx().request_repaint_after(wait)
+            } else {
+                let (tx, rx) = mpsc::channel();
+                self.pending = Some(rx);
+                self.updated = None;
+                let file = path.to_owned();
+                let ctx = ui.ctx().clone();
+                let length = self.length;
+                std::thread::spawn(move || {
+                    let len = length.or_else(|| {
+                        let out =
+                            engine::hidden(std::process::Command::new(engine::tool("ffprobe.exe")))
+                                .args([
+                                    "-v",
+                                    "error",
+                                    "-protocol_whitelist",
+                                    "file,pipe",
+                                    "-show_entries",
+                                    "format=duration",
+                                    "-of",
+                                    "csv=p=0",
+                                ])
+                                .arg(&file)
+                                .output()
+                                .ok()?;
+                        String::from_utf8_lossy(&out.stdout)
+                            .trim()
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| v.is_finite() && *v > 0.)
+                    });
+                    let _ = tx.send((at, len, preview_frame(&file, at)));
+                    ctx.request_repaint();
+                });
+            }
+        }
+        ui.painter().rect_filled(r, 9, Color32::BLACK);
+        if let Some(tex) = &self.texture {
+            let d = tex.size_vec2();
+            let sz = d * (r.width() / d.x).min(r.height() / d.y);
+            ui.painter().image(
+                tex.id(),
+                Rect::from_center_size(r.center(), sz),
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            if self.cover {
+                self.draw_masks(ui, Rect::from_center_size(r.center(), sz));
+            }
+        } else if self.updated.is_some() || self.pending.is_some() {
+            controls::place(
+                ui,
+                Rect::from_center_size(r.center(), Vec2::splat(18.)),
+                Spinner::new(),
+            );
+        } else {
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                tr(en, "Náhled není dostupný", "Preview unavailable"),
+                controls::font(13., false),
+                MUTED,
+            );
+        }
+    }
+    /// Takes over a finished picture and the length of the video.
+    fn receive(&mut self, ui: &Ui) {
+        if let Some(rx) = &self.pending
+            && let Ok((at, len, img)) = rx.try_recv()
+        {
+            self.pending = None;
+            self.length = len;
+            if self.at == Some(at) {
+                self.texture = img.map(|v| ui.ctx().load_texture("frame", v, Default::default()));
+            }
+        }
+    }
     fn draw_masks(&mut self, ui: &mut Ui, image: Rect) {
         let response = ui.interact(image, ui.id().with("cover-video"), Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::Crosshair);
@@ -951,15 +1057,7 @@ fn preview_frame(path: &Path, t: u64) -> Option<ColorImage> {
     ))
 }
 fn frame_ui(ui: &mut Ui, preview: &mut FramePreview, path: &Path, option: &mut String, en: bool) {
-    if let Some(rx) = &preview.pending
-        && let Ok((at, len, img)) = rx.try_recv()
-    {
-        preview.pending = None;
-        preview.length = len;
-        if preview.at == Some(at) {
-            preview.texture = img.map(|v| ui.ctx().load_texture("frame", v, Default::default()));
-        }
-    }
+    preview.receive(ui);
     let small = controls::compact(ui);
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut preview.cover, false, tr(en, "Snímek", "Frame"));
@@ -1020,80 +1118,7 @@ fn frame_ui(ui: &mut Ui, preview: &mut FramePreview, path: &Path, option: &mut S
     ui.painter().rect_filled(line.with_max_x(x), 2, TEXT);
     ui.painter()
         .circle_filled(pos2(x, line.center().y), 5.5, TEXT);
-    if preview.at != Some(at) {
-        preview.at = Some(at);
-        preview.updated = Some(Instant::now());
-        preview.texture = None;
-    }
-    if let Some(changed) = preview.updated
-        && preview.pending.is_none()
-    {
-        let wait = Duration::from_millis(170).saturating_sub(changed.elapsed());
-        if !wait.is_zero() {
-            ui.ctx().request_repaint_after(wait)
-        } else {
-            let (tx, rx) = mpsc::channel();
-            preview.pending = Some(rx);
-            preview.updated = None;
-            let file = path.to_owned();
-            let ctx = ui.ctx().clone();
-            let length = preview.length;
-            std::thread::spawn(move || {
-                let len = length.or_else(|| {
-                    let out =
-                        engine::hidden(std::process::Command::new(engine::tool("ffprobe.exe")))
-                            .args([
-                                "-v",
-                                "error",
-                                "-protocol_whitelist",
-                                "file,pipe",
-                                "-show_entries",
-                                "format=duration",
-                                "-of",
-                                "csv=p=0",
-                            ])
-                            .arg(&file)
-                            .output()
-                            .ok()?;
-                    String::from_utf8_lossy(&out.stdout)
-                        .trim()
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|v| v.is_finite() && *v > 0.)
-                });
-                let _ = tx.send((at, len, preview_frame(&file, at)));
-                ctx.request_repaint();
-            });
-        }
-    }
-    ui.painter().rect_filled(r, 9, Color32::BLACK);
-    if let Some(tex) = &preview.texture {
-        let d = tex.size_vec2();
-        let sz = d * (r.width() / d.x).min(r.height() / d.y);
-        ui.painter().image(
-            tex.id(),
-            Rect::from_center_size(r.center(), sz),
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            Color32::WHITE,
-        );
-        if preview.cover {
-            preview.draw_masks(ui, Rect::from_center_size(r.center(), sz));
-        }
-    } else if preview.updated.is_some() || preview.pending.is_some() {
-        controls::place(
-            ui,
-            Rect::from_center_size(r.center(), Vec2::splat(18.)),
-            Spinner::new(),
-        );
-    } else {
-        ui.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            tr(en, "Náhled není dostupný", "Preview unavailable"),
-            controls::font(13., false),
-            MUTED,
-        );
-    }
+    preview.show(ui, path, r, at, en);
 }
 fn photo(ctx: &Context, p: &Path) -> Result<Photo> {
     let mut data = engine::finder_pixels(p)?;
@@ -1497,6 +1522,10 @@ impl App {
             self.storage.ui(ui, en, ty, self.a.hwnd != 0);
             return;
         }
+        if ty == "isolate" {
+            self.isolate.ui(ui, en);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;
@@ -1512,7 +1541,7 @@ impl App {
         if ty == "narration" {
             let folder = self.p.folder.clone();
             self.narration
-                .ui(ui, en, &mut self.p.narration, &folder, self.a.hwnd != 0);
+                .ui(ui, en, &mut self.p.narration, &folder, self.a.hwnd);
             return;
         }
         if matches!(
@@ -1548,6 +1577,9 @@ impl App {
         }
         if ty == "ocr" || ty == "translate" {
             self.vision.ui(ui, en, &self.p.folder, ty == "translate");
+            if ty == "ocr" {
+                self.key_row(ui, tr(en, "Text přímo z obrazovky", "Copy straight from the screen"), 5);
+            }
             return;
         }
         if ty == "screenshot" {
@@ -1607,8 +1639,15 @@ impl App {
         if ty == "duplicate" { return self.duplicate_ui(ui); }
         if ty == "quick" {
             if id == "countdown" || id == "watch" {
-                let n = usize::from(id == "countdown");
-                clock(ui, &mut self.clocks[n], n == 1, en)
+                clock(ui, &mut self.countdown, id == "countdown", en);
+                if id == "watch" {
+                    let t = |a, b| tr(en, a, b);
+                    self.p.watch.ui(ui, en);
+                    self.key_row(ui, t("Start a pauza", "Start and pause"), 6);
+                    self.key_row(ui, t("Kolo", "Lap"), 7);
+                    self.key_row(ui, t("Stop a skrýt", "Stop and hide"), 9);
+                    self.key_row(ui, "Reset", 8);
+                }
             } else {
                 quick(ui, id, f, en)
             }
@@ -1619,7 +1658,7 @@ impl App {
             return;
         }
         let multi = matches!(id, "mega" | "paper");
-        let file = ty == "file" || ty == "finder";
+        let file = matches!(ty, "file" | "finder" | "cut");
         if file {
             let mut files = ui.input(|i| {
                 i.raw
@@ -1911,7 +1950,8 @@ impl App {
         let original_option = option.clone();
         let original_quality = f.quality.clone();
         let actions = if id == "paper" { shared_actions(&f.files, en) } else { vec![] };
-        let fmts = if id == "mega" { shared_formats(&f.files) } else { String::new() };
+        let fmts = if id == "mega" { shared_formats(&f.files) } else { "" };
+        let mut cut = None;
         let mixed = multi && actions.is_empty() && fmts.is_empty();
         if mixed {
             ui.colored_label(
@@ -1938,7 +1978,7 @@ impl App {
                 ui.hyperlink_to("Ghostscript", "https://www.ghostscript.com/releases/gsdnld.html");
             });
         } else if multi {
-            combo(ui, tr(en, "Formát", "Format"), option, &fmts);
+            combo(ui, tr(en, "Formát", "Format"), option, fmts);
             if f.quality.is_empty() {
                 f.quality = "normal".into()
             }
@@ -1953,6 +1993,10 @@ impl App {
                     ("high".into(), tr(en, "Vysoká", "High").into()),
                 ],
             );
+        } else if ty == "cut" {
+            if let Some(path) = f.files.first() {
+                cut = cut::ui(ui, &mut f.frame, path, option, &mut f.quality, &mut f.height, en);
+            }
         } else if let Some(opts) = t["options"].as_object() {
             let mut list = opts
                 .iter()
@@ -2010,7 +2054,7 @@ impl App {
                     "Check the link and selected platform.",
                 ),
             );
-        } else if !(id == "frame" && !f.files.is_empty())
+        } else if !(matches!(id, "frame" | "cut") && !f.files.is_empty())
             && let Some(hint) = t["hint"].as_str()
         {
             ui.label(
@@ -2032,6 +2076,7 @@ impl App {
                     && (!covering || (!f.frame.areas.is_empty() && f.frame.drag.is_none()))
                     && !invalid
                     && !mixed
+                    && (ty != "cut" || cut.is_some())
                     && if file {
                         !f.files.is_empty()
                     } else {
@@ -2058,6 +2103,8 @@ impl App {
             let kind = if covering { "cover-video" } else { id }.to_owned();
             let option = if covering {
                 json!([f.frame.blur, f.frame.areas]).to_string()
+            } else if let Some(cut) = cut {
+                cut
             } else if id == "mega" {
                 format!("{}:{}", option, f.quality)
             } else if id == "paper" && option == "compress-pdf" {
@@ -2204,6 +2251,40 @@ mod tests {
         cancel.store(true, SeqCst);
         assert_eq!(batch(list("a.png"), &cancel, run), (vec![], String::new()));
     }
+    // Exact cross-platform cases only. Locale-sensitive results stay in platform tests.
+    #[test]
+    fn shared_text_contract() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Vector {
+            name: String,
+            id: String,
+            mode: String,
+            input: String,
+            expected: Option<String>,
+        }
+        let json = include_str!("../tests/fixtures/text-transforms.json");
+        let cases: Vec<Vector> = serde_json::from_str(json).unwrap();
+        assert!(!cases.is_empty());
+        let mut names = std::collections::HashSet::new();
+        for v in cases {
+            assert!(
+                !v.name.is_empty() && names.insert(v.name.clone()),
+                "missing or duplicate fixture name: {}",
+                v.name
+            );
+            let mode = match (v.id.as_str(), v.mode.as_str()) {
+                ("case", "UPPERCASE") => "ABC",
+                ("case", "lowercase") => "abc",
+                ("case", "Title Case") => "Abc",
+                ("json", "Format") => "Pretty",
+                (_, mode) => mode,
+            };
+            let output = transform(&v.id, &v.input, mode, 0., true);
+            assert_eq!(output, v.expected, "{}", v.name);
+        }
+    }
+
     #[test]
     fn transforms() {
         for (id, s, m, n, out) in [
@@ -2256,6 +2337,12 @@ mod tests {
                 .unwrap()
                 .contains("1000 KB")
         );
+        // Six characters can be a HEX color or a short RGB list.
+        assert_eq!(rgb("10,0,0"), Some([10, 0, 0]));
+        assert_eq!(rgb("#0a0b0c"), Some([10, 11, 12]));
+        assert_eq!(rgb("zzzzzz"), None);
+        let bytes = transform("units", "4.1", "GB", 0., true).unwrap();
+        assert!(bytes.starts_with("4100000000 B\n4100000 KB\n4100 MB\n4.1 GB\n"), "{bytes}");
         assert!(transform("b64", "??", "Decode", 0., true).is_none());
         // Mail and certificates wrap Base64, and copied text often ends with a new line.
         assert_eq!(transform("b64", " aGVs\r\nbG8=\n", "Decode", 0., true).unwrap(), "hello");

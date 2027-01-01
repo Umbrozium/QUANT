@@ -74,9 +74,9 @@
   {
     "id": "mega",
     "title": "Převod souborů",
-    "sub": "34 formátů · více souborů",
+    "sub": "Video, zvuk, obrázky · 38 formátů",
     "type": "file",
-    "tags": "mega converter mega converter převod převodník konvertor batch hromadně mp4 mkv mov webm avi m4v ts flv ogv gif mp3 wav flac m4a aac opus ogg aiff wma ac3 caf png jpg webp bmp tiff ico avif tga ppm pdf srt vtt ass video image zvuk titulky",
+    "tags": "mega converter mega converter převod převodník konvertor batch hromadně mp4 mkv mov webm avi wmv mpg mpeg m4v 3gp ts mts flv ogv gif mp3 wav flac m4a aac opus ogg aiff wma ac3 caf png jpg webp bmp tiff ico avif tga ppm pdf srt vtt ass video image zvuk titulky",
     "group": "video",
     "category": "media"
   },
@@ -1470,6 +1470,37 @@
     "type": "cover",
     "tags": "soukromí screenshot záznam sdílení obrazovky černá blokace krytí antiscreenshare",
     "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "cut",
+    "title": "Střih videa",
+    "sub": "Nech si jen části, které chceš",
+    "type": "cut",
+    "opt": "mp4",
+    "action": "Uložit klip",
+    "hint": "Rozděl video a odeber, co nepotřebuješ. Originál zůstane beze změny.",
+    "formats": "MP4, MOV, MKV, WebM…",
+    "tags": "střih stříhat zkrátit oříznout klip část rozlišení 1080p 720p export cut cutter trim video mp4 mkv",
+    "group": "video",
+    "category": "media"
+  },
+  {
+    "id": "isolate",
+    "title": "Isolate",
+    "sub": "Program podruhé s jiným účtem",
+    "type": "isolate",
+    "tags": "profil ucet druhy vice uctu account second multi instance sandbox profile login discord spravce administrator launcher spustit",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "hash",
+    "title": "Hash textu",
+    "sub": "SHA-256, SHA-512, SHA-1, MD5",
+    "tags": "hash generator hashe otisk textu kontrolní součet checksum sha sha256 sha512 sha1 md5",
+    "type": "quick",
+    "group": "text",
     "category": "other"
   }
 ]

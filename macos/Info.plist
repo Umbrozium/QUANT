@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleName</key><string>QUANT</string>
+  <key>CFBundleDisplayName</key><string>QUANT</string>
+  <key>CFBundleIdentifier</key><string>org.quant-community.mac.alpha</string>
+  <key>CFBundleExecutable</key><string>QUANT</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.27.0</string>
+  <key>CFBundleVersion</key><string>23</string>
+  <key>CFBundleIconFile</key><string>QUANT.icns</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHumanReadableCopyright</key><string>© 2026 noqter and QUANT contributors · macOS Beta 1</string>
+  <key>NSMicrophoneUsageDescription</key><string>Use your microphone to monitor or record audio, or send your voice to a virtual microphone when you choose Start sending.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Mix audio from selected apps, add Mac audio to a recording or send it to a phone you approve in Wi-Fi Speaker.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Record or share the screen, take screenshots or read selected text. Wi-Fi Speaker uses this permission for Mac audio only.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Share files by link or pair a phone for controls and streaming. Anyone on the local network with a file link can open it.</string>
+  <key>NSAccessibilityUsageDescription</key><string>Repeat a click or a key press, activate selected buttons or send input from your approved phone.</string>
+</dict>
+</plist>

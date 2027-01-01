@@ -1,6 +1,6 @@
-# QUANT 1.25.0
+# QUANT 1.27.0
 
-QUANT je sada 103 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 106 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -88,6 +88,14 @@ Po dokončení průvodce zvol **Zkontrolovat znovu**. Po zmizení aplikace ze se
 4. Filtry přípon, názvů, minimální velikosti a stáří platí současně. Čárky oddělují alternativy. Výjimky můžeš definovat pomocí pravidla **Nechat shody na místě** před ostatními pravidly. Podle data poslední úpravy nebo přípony lze vytvářet vnořené složky.
 5. Zobraz náhled. Hry se poznávají podle názvu a údajů spouštěče v zástupci. Rozdělení vždy zkontroluj. U jednotlivého souboru můžeš změnit cíl nebo zrušit zaškrtnutí. **Zkontrolovat** shrne všechny vybrané soubory i mimo aktuální filtr. Přesuny začnou až po potvrzení. Existující soubor se nepřepíše. U zástupců se přesouvá samotný zástupce.
 6. Karta **Vrátit** obnovuje poslední dávku. Obsazené původní názvy nebo pozměněné soubory přeskočí. Po vyřešení konfliktu můžeš vrácení zopakovat. Historie zůstává na tomto PC. Při přesunu v synchronizované složce může změny synchronizovat i poskytovatel úložiště.
+
+## Isolate (program s druhým účtem)
+
+1. Klikni na **Nový** a pojmenuj profil, například prace. Vyber program a klikni na **Spustit**. Při prvním spuštění se v něm přihlas druhým účtem. První účet může zůstat otevřený.
+2. Profil má vlastní složku AppData, tedy přihlášení, nastavení a mezipaměť. Dokumenty, plocha a stažené soubory zůstávají společné. Isolate není ochrana před škodlivým programem.
+3. **Zástupce na plochu** spustí program ve zvoleném profilu dvojklikem. **Spustit jako správce** si vyžádá potvrzení Windows.
+4. **Smazat** odstraní přihlášení a nastavení profilu, tvoje soubory zůstanou. Nejdřív zavři programy, které v něm běží.
+5. U aplikací s poznámkou „bez profilu“ řídí spuštění samotný Windows. Programy, které ukládají přihlášení do registru nebo Správce přihlašovacích údajů, mají účet společný. Profily jsou v `%USERPROFILE%\.isolate\profiles`.
 
 ## Sdílení odkazem
 
@@ -187,13 +195,15 @@ Kliknutím na procenta zobrazíš celý obrázek a ponecháš výběr. Tlačítk
 
 ## Živý překladač
 
-Otevři **Nástroje → Živý překladač** (Tools → Live Translator). Vyber jazyk originálu nebo automatickou detekci a jazyk výsledku. Šipky mezi jazyky otočí směr překladu.
+Otevři **Nástroje → Živý překladač** (Tools → Live Translator). Vyber jazyk originálu nebo automatickou detekci a jazyk výsledku. Šipky mezi jazyky otočí směr překladu. Na začátku není vybraný žádný jazyk. Pro živý překlad celé obrazovky musíš jazyk originálu vybrat, automatická detekce tu nefunguje.
+
+**Překládat celou obrazovku živě** překládá veškerý text na zvoleném monitoru, dokud překlad nevypneš. Překlad leží přímo na místě původního textu a kliknutí propouští. Znovu se čtou jen části obrazu, které se změnily. Zkratku nastavíš v **Nastavení → Zkratky → Živý překlad obrazovky**. V celoobrazovkových hrách použij režim okna bez okrajů. Zobrazený text včetně soukromých zpráv se odesílá službě Google. Adresy, e-maily, cesty k souborům a texty podobné kódům se vynechávají, spolehnout se na to ale nedá.
 
 - **Obrazovka** umožňuje vybrat monitor a vyfotit jej ihned nebo s třísekundovým odpočtem. Tažením ohranič řádky chatu. Tlačítko **Přeložit** přečte výřez jednou. **Živě** překládá změny a může je zobrazit v titulcích nad hrou. Pro titulky používej okno nebo bezrámečkový režim hry. Minimalizace zachová živý režim. Stop, křížek nebo odchod z nástroje jej ukončí.
 - **Odpověď** nabídne obrácený směr překladu podle zvoleného nebo rozpoznaného jazyka. U krátkých zpráv je spolehlivější nastavit jazyk ručně. Můžeš sem přepnout i při živém překladu. Napiš zprávu, přelož ji a klikni na **Kopírovat překlad**. Do hry ji vlož ručně. Překladač zprávy sám neodesílá.
 - **Snímek** přijímá obrázek ze souboru, přetažením nebo tlačítkem pro vložení ze schránky po Win + Shift + S. Výřez můžeš před překladem změnit.
 
-Obraz a jeho rozpoznávání zůstávají na PC. Pro překlad musíš v každé relaci povolit odesílání textu službě Google. Při živém překladu se odesílají změny automaticky. Běžné přezdívky na začátku řádku, například [Team] Alex, se aplikace snaží před překladem oddělit a potom je vrátit. Nejde o anonymizaci. Vybírej pouze chat, bez hesel, kódů a soukromých údajů. QUANT používá neoficiální rozhraní bez API klíče, jeho dostupnost není zaručena. Limit je 1 200 znaků, u delšího rozpoznaného textu se překládá konec. Výsledek závisí na jazycích OCR nainstalovaných ve Windows, velikosti a kontrastu písma. Pro živý překlad nech sledovanou oblast odkrytou.
+Obraz a jeho rozpoznávání zůstávají na PC. Pro překlad musíš povolit odesílání textu službě Google. Volba se uloží a můžeš ji kdykoli zrušit. Při živém překladu se odesílají změny automaticky. Běžné přezdívky na začátku řádku, například [Team] Alex, se aplikace snaží před překladem oddělit a potom je vrátit. Nejde o anonymizaci. Vybírej pouze chat, bez hesel, kódů a soukromých údajů. QUANT používá neoficiální rozhraní bez API klíče, jeho dostupnost není zaručena. Limit je 1 200 znaků, u delšího rozpoznaného textu se překládá konec. Výsledek závisí na jazycích OCR nainstalovaných ve Windows, velikosti a kontrastu písma. Pro živý překlad nech sledovanou oblast odkrytou.
 
 ## Živé OCR (Live OCR)
 
@@ -255,7 +265,7 @@ Pokud Windows při zamknutí nebo přepnutí relace dočasně odmítne přístup
 
 ## Vývoj
 
-Po klonování repozitáře a instalaci [QUANT 1.25.0](https://github.com/noqter/QUANT/releases/tag/v1.25.0) spusť v kořeni projektu následující příkazy. Skript převezme jen potřebné nástroje z instalace a ověří každý soubor podle **tools.sha256**. Máš-li přenosný ZIP, můžeš místo přepínače **-Installed** použít **-Archive** s cestou k ZIPu.
+Po klonování repozitáře a instalaci [QUANT 1.27.0](https://github.com/noqter/QUANT/releases/tag/v1.27.0) spusť v kořeni projektu následující příkazy. Skript převezme jen potřebné nástroje z instalace a ověří každý soubor podle **tools.sha256**. Máš-li přenosný ZIP, můžeš místo přepínače **-Installed** použít **-Archive** s cestou k ZIPu.
 
 ```powershell
 .\restore-tools.ps1 -Installed

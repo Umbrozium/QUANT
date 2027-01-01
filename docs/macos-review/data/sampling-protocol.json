@@ -1,0 +1,13 @@
+{
+  "api": "proc_pid_rusage / RUSAGE_INFO_V6 and proc_listpids(PROC_PPID_ONLY)",
+  "requested_sleep_ms": 5,
+  "process_queries_failed": 1,
+  "truncated_scans": 0,
+  "all_saw_engine_and_child": true,
+  "all_hashes_match_primary_pass": true,
+  "peak": "maximum observed sum of per-process ri_phys_footprint",
+  "energy": "Sum of observed per-process maximum ri_energy_nj. Sampling provides a lower bound.",
+  "scope": "Build 12 and original QUANT 1.25 engine on macOS, 12 trials. The observed interval is the median of consecutive sampling times within these trials.",
+  "observed_interval_median_ms": 7.574,
+  "observed_intervals": 946
+}

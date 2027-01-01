@@ -29,6 +29,8 @@ pub struct Settings {
     /// Liquid glass: a frosted backdrop behind a see-through background.
     pub glass: bool,
     pub glass_density: u8,
+    /// Fewer lines and colours, faster feedback.
+    pub calm: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -43,6 +45,7 @@ impl Default for Settings {
             opacity: 91,
             glass: false,
             glass_density: 0,
+            calm: false,
         }
     }
 }
@@ -53,6 +56,7 @@ impl Settings {
 }
 pub fn apply(ctx: &Context, s: &Settings, hwnd: isize) {
     layout::set_accent(s.accent);
+    layout::set_calm(s.calm);
     // Only a window created as transparent can show the backdrop.
     let on = s.glass && glass::READY.load(SeqCst);
     layout::set_glass(on);
@@ -70,6 +74,7 @@ pub fn apply(ctx: &Context, s: &Settings, hwnd: isize) {
             eframe::egui::style::ScrollAnimation::none()
         };
         style.visuals.panel_fill = layout::bg();
+        style.interaction.tooltip_delay = if s.calm { 0.45 } else { 0.8 };
     });
 }
 /// False when animations are turned off in Windows accessibility settings.
@@ -258,6 +263,13 @@ impl App {
                 look.hidden.clear();
             }
         }
+        setting(
+            ui,
+            &mut look.calm,
+            t("Klidný vzhled", "Calm look"),
+            t("Méně čar a barev, rychlejší odezva.", "Fewer lines and colours, faster response."),
+            false,
+        );
         let mut glass = look.glass;
         if setting(
             ui,
@@ -275,6 +287,10 @@ impl App {
             number(ui, t("Hustota skla (%)", "Glass tint (%)"), &mut look.glass_density, 0, 100);
         }
         ui.add_space(8.);
+        // from sidebar.rs: the handle on the edge of the screen
+        if let Err(e) = sidebar::switch_ui(ui, &self.a, en) {
+            self.notice = record::message(en, &e);
+        }
         if layout::action_cell(ui, t("Výchozí vzhled", "Reset look"), false) {
             *look = Settings {
                 hidden: std::mem::take(&mut look.hidden),

@@ -150,6 +150,19 @@ fn cursor() -> Result<POINT> {
     }
     Ok(p)
 }
+/// True when Windows uses the right button as the main one.
+pub(super) fn buttons_swapped() -> bool {
+    unsafe { GetSystemMetrics(SM_SWAPBUTTON) != 0 }
+}
+/// Press and release flags. SendInput moves the physical buttons, which Windows
+/// then swaps for left-handed users, so swap them back first.
+pub(super) fn button_flags(button: Button, swapped: bool) -> (u32, u32) {
+    match (button, swapped) {
+        (Button::Middle, _) => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+        (Button::Left, false) | (Button::Right, true) => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        _ => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    }
+}
 fn click(point: Option<Point>, button: Button) -> Result<()> {
     let target = match point {
         Some(p) => POINT { x: p.x, y: p.y },
@@ -174,11 +187,7 @@ fn click(point: Option<Point>, button: Button) -> Result<()> {
         if stopped() {
             return Ok(());
         }
-        let (a, b) = match button {
-            Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-            Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-            Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-        };
+        let (a, b) = button_flags(button, buttons_swapped());
         let pair = [a, b].map(|flags| INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
@@ -343,6 +352,16 @@ mod tests {
         assert_eq!(p.total(), 0);
         p.points[1].delay = 0;
         assert!(p.validate().is_err());
+    }
+    #[test]
+    fn clicks_follow_swapped_buttons() {
+        let left = (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
+        let right = (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP);
+        assert_eq!(button_flags(Button::Left, false), left);
+        assert_eq!(button_flags(Button::Right, false), right);
+        assert_eq!(button_flags(Button::Left, true), right);
+        assert_eq!(button_flags(Button::Right, true), left);
+        assert_eq!(button_flags(Button::Middle, true), button_flags(Button::Middle, false));
     }
     #[test]
     fn stop_key_is_checked_and_old_plans_keep_f6() {

@@ -25,6 +25,31 @@ fn preset<'a>(v: &str, list: &[(&str, &'a str)]) -> Result<&'a str> {
         .map(|p| p.1)
         .ok_or_else(|| "Neplatná volba.".into())
 }
+/// Keep the visible region of a thumbnail and the exported frame in sync.
+pub(crate) fn geometry(kind: &str, v: &str) -> Result<String> {
+    match kind {
+        "turn" => preset(v, &[
+            ("left", "transpose=cclock"),
+            ("right", "transpose=clock"),
+            ("half", "hflip,vflip"),
+            ("mirror", "hflip"),
+        ]).map(String::from),
+        "vcrop" => {
+            let (a, b) = ratio(v)?;
+            // Work in display coordinates, then align to the encoder's chroma grid.
+            // Reframe's pan commands refer to this filter by name.
+            if cfg!(target_os = "macos") {
+                Ok(format!(
+                    "crop@follow=w='min(iw,max(2,round(ih*{a}/{b}/sar/2)*2))':h='min(ih,max(2,round(iw*sar*{b}/{a}/2)*2))'"
+                ))
+            } else {
+                Ok(format!("crop='min(iw,ih*{a}/{b})':'min(ih,iw*{b}/{a})'"))
+            }
+        }
+        _ => Err("Neplatná volba.".into()),
+    }
+}
+
 fn number(v: &str, values: &[u32]) -> Result<u32> {
     v.parse()
         .ok()
@@ -54,20 +79,47 @@ fn rate(v: &str) -> Result<&str> {
 
 /// Compensates the 5 ms delay of alimiter. FFmpeg 4.4, which Ubuntu 22.04
 /// ships, does not have the option.
-pub const LATENCY: &str = if cfg!(windows) { ":latency=true" } else { "" };
+pub const LATENCY: &str = if cfg!(any(windows, target_os = "macos")) { ":latency=true" } else { "" };
+/// Some demuxers report the stream time base as fps. Avoid generating an
+/// unbounded number of frames when converting a variable-rate source.
+pub(crate) fn source_fps(min: u8) -> String {
+    format!("fps='if(between(source_fps,{min},120),source_fps,30)'")
+}
 // Only constant filter expressions and validated numbers reach FFmpeg.
 pub fn filters(job: &Job, cmd: &mut Command) -> Result<()> {
     let v = job.option.as_str();
     if AUDIO.contains(&job.kind.as_str()) {
         let af = match job.kind.as_str() {
-            "normalize" => format!("loudnorm=I=-{}:TP=-1.5:LRA=11", number(v, &[14, 16, 19])?),
-            "denoise" => format!("afftdn=nr={}:nf=-35:tn=1", number(v, &[6, 12, 20])?),
+            "normalize" => {
+                let target = number(v, &[14, 16, 19])?;
+                let mut filter = format!("loudnorm=I=-{target}:TP=-1.5:LRA=11");
+                if cfg!(target_os = "macos") {
+                    // Report the integrated reading in this same pass. On
+                    // silence loudnorm can emit non-finite float samples.
+                    // Keep them out of LAME until we can reject the report.
+                    cmd.args(["-v", "info", "-nostats", "-sample_fmt", "s32p"]);
+                    filter.push_str(":print_format=json");
+                }
+                filter
+            }
+            "denoise" => {
+                let nr = number(v, &[6, 12, 20])?;
+                if cfg!(target_os = "macos") {
+                    // At 48 kHz afftdn has 1200 samples of latency. Flush its
+                    // tail before trimming the delay so the final sound survives.
+                    format!("aresample=48000,apad=pad_len=1200,afftdn=nr={nr}:nf=-35:tn=1,atrim=start_sample=1200,asetpts=PTS-STARTPTS")
+                } else {
+                    format!("afftdn=nr={nr}:nf=-35:tn=1")
+                }
+            }
             "mono" => preset(
                 v,
                 &[
                     ("mix", "aformat=channel_layouts=mono"),
                     ("left", "pan=mono|c0=c0"),
-                    ("right", "pan=mono|c0=c1"),
+                    // A mono file has no second channel. A doubled copy gives it
+                    // one at full level and leaves other layouts' second channel.
+                    ("right", "asplit[a][b];[a][b]amerge=inputs=2,pan=mono|c0=c1"),
                 ],
             )?
             .into(),
@@ -77,10 +129,21 @@ pub fn filters(job: &Job, cmd: &mut Command) -> Result<()> {
                 number(v, &[3, 6, 9])?
             ),
             "fade" => format!("afade=t=in:st=0:d={}", number(v, &[1, 2, 5])?),
-            "silence" => format!(
-                "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-{0}dB:stop_periods=-1:stop_duration=0.7:stop_threshold=-{0}dB:stop_silence=0.18",
-                number(v, &[30, 40, 50])?
-            ),
+            "silence" => {
+                // FFmpeg 9 discards the initial qualifying samples. A 50 ms
+                // requirement can erase an entire onset before the first gap.
+                // With repeated removal, FFmpeg 9 already retains the detection
+                // interval. An extra 180 ms turns the Mac's 0.7 s gap into 0.9 s.
+                let (start, tail) = if cfg!(target_os = "macos") {
+                    ("0", "0")
+                } else {
+                    ("0.05", "0.18")
+                };
+                let level = number(v, &[30, 40, 50])?;
+                format!(
+                    "silenceremove=start_periods=1:start_duration={start}:start_threshold=-{level}dB:stop_periods=-1:stop_duration=0.7:stop_threshold=-{level}dB:stop_silence={tail}"
+                )
+            }
             _ => return Err("Neplatná volba.".into()),
         };
         cmd.args([
@@ -100,25 +163,19 @@ pub fn filters(job: &Job, cmd: &mut Command) -> Result<()> {
         let vf = match job.kind.as_str() {
             "speed" => {
                 let r = rate(v)?;
-                cmd.args(["-af", &format!("atempo={r}")]);
-                format!("setpts=(PTS-STARTPTS)/{r}")
+                if cfg!(target_os = "macos") {
+                    // The streams can start at different times. atempo
+                    // changes sample spacing but leaves its origin alone.
+                    cmd.args(["-af", &format!("atempo={r},asetpts=PTS-STARTPTS+STARTPTS/{r}")]);
+                    format!("setpts=PTS/{r},{}", source_fps(1))
+                } else {
+                    cmd.args(["-af", &format!("atempo={r}")]);
+                    format!("setpts=(PTS-STARTPTS)/{r}")
+                }
             }
             "fps" => format!("fps={}", number(v, &[24, 30, 50, 60])?),
             "vsize" => format!("scale=-2:{}", number(v, &[480, 720, 1080, 1440])?),
-            "turn" => preset(
-                v,
-                &[
-                    ("left", "transpose=cclock"),
-                    ("right", "transpose=clock"),
-                    ("half", "hflip,vflip"),
-                    ("mirror", "hflip"),
-                ],
-            )?
-            .into(),
-            "vcrop" => {
-                let (a, b) = ratio(v)?;
-                format!("crop='min(iw,ih*{a}/{b})':'min(ih,iw*{b}/{a})'")
-            }
+            "turn" | "vcrop" => geometry(&job.kind, v)?,
             "repeat" | "mp4" => "null".into(),
             _ => return Err("Neplatná volba.".into()),
         };
@@ -149,8 +206,8 @@ pub fn filters(job: &Job, cmd: &mut Command) -> Result<()> {
     }
     Ok(())
 }
-pub fn loops(v: &str) -> Result<String> {
-    Ok((number(v, &[2, 3, 5])? - 1).to_string())
+pub fn repeat_count(v: &str) -> Result<u32> {
+    number(v, &[2, 3, 5])
 }
 pub fn picture(job: &Job, path: &Path) -> Result<()> {
     let img = pictures::read(Path::new(&job.source), |size, _, _| {
@@ -222,4 +279,30 @@ pub fn picture(job: &Job, path: &Path) -> Result<()> {
         _ => return Err("Neplatná volba.".into()),
     };
     pictures::save(out, path, "png")
+}
+
+#[test]
+fn right_channel_of_any_layout() {
+    use std::{process::Command, sync::atomic::AtomicBool};
+    let dir = tempfile::tempdir().unwrap();
+    let ffmpeg = |args: &[&str]| {
+        let out = crate::engine::hidden(Command::new(crate::engine::tool("ffmpeg.exe")))
+            .args(["-hide_banner", "-nostdin", "-y"]).args(args).current_dir(dir.path()).output().unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    // The source level of each right side: a mono tone, and stereo and 5.1
+    // with a quieter right channel.
+    for (name, source, expected) in [
+        ("mono", "aevalsrc=0.5*sin(2*PI*440*t):d=1", -6.0),
+        ("stereo", "aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*440*t):d=1", -12.0),
+        ("six", "aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*440*t)|0.5*sin(2*PI*440*t)|0|0|0:c=5.1:d=1", -12.0),
+    ] {
+        let file = dir.path().join(format!("{name}.wav"));
+        ffmpeg(&["-f", "lavfi", "-i", source, &format!("{name}.wav")]);
+        let job = crate::engine::Job { kind: "mono".into(), source: file.to_string_lossy().into(), option: "right".into() };
+        let out = crate::engine::process(job, &dir.path().join(name), &AtomicBool::new(false)).unwrap();
+        let log = ffmpeg(&["-i", out.to_str().unwrap(), "-af", "volumedetect", "-f", "null", "-"]);
+        let level: f64 = log.split("max_volume:").nth(1).and_then(|v| v.split_whitespace().next()?.parse().ok()).unwrap();
+        assert!((level - expected).abs() < 1.0, "{name} {level}");
+    }
 }

@@ -1,0 +1,152 @@
+{
+  "revision": "b4fe47ce95c593990f445efd9f037edda6d59890",
+  "base": "a02497c606b4b1e39222a0539a49b61e6e3a9e15",
+  "public_71": "2b991d2b84c5a230e996ebe8722d234c62bc4096",
+  "sync_only_71": "d183a5b7aca0bcf6aedc384d0e313b62031b4c8d",
+  "build": 12,
+  "system": "27.3.1",
+  "architecture": "arm64",
+  "input_hash": "2815047fbf41b8efb0bb2726f2d962bd5d3b5474f67d8f9eb48980691529070a",
+  "swift_suites": [
+    {
+      "suite": "BridgeFixtures",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 14.82
+    },
+    {
+      "suite": "CatalogContractTests",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 0.64
+    },
+    {
+      "suite": "CatalogTests",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 24.59
+    },
+    {
+      "suite": "ClickerFlowTests",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 0.68
+    },
+    {
+      "suite": "FileToolsTests",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 4.82
+    },
+    {
+      "suite": "MediaTests",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 25.03
+    },
+    {
+      "suite": "OnlineTests",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 66.05
+    },
+    {
+      "suite": "PaperTests",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 8.69
+    },
+    {
+      "suite": "VideoCoverTests",
+      "status": "PASS",
+      "passed": true,
+      "skipped": [],
+      "seconds": 2.83
+    }
+  ],
+  "common_checks": {
+    "main": [
+      "engine::covered_video_is_a_separate_copy",
+      "mega::combined_pdf_page_order_and_no_overwrite",
+      "engine::download::tests::youtube_sizes_are_capped_in_every_mode",
+      "engine::every_error_has_english_text"
+    ],
+    "sync_only_71": [
+      "engine::covered_video_is_a_separate_copy",
+      "mega::combined_pdf_page_order_and_no_overwrite",
+      "engine::download::tests::youtube_sizes_are_capped_in_every_mode",
+      "engine::every_error_has_english_text"
+    ],
+    "native_71": [
+      "engine::covered_video_is_a_separate_copy",
+      "mega::combined_pdf_page_order_and_no_overwrite",
+      "engine::download::tests::youtube_sizes_are_capped_in_every_mode",
+      "engine::every_error_has_english_text"
+    ]
+  },
+  "rust_passed": [
+    "cli_results_are_absolute_and_do_not_replace_existing_files",
+    "cli_catalog_presets_build_filters",
+    "cli_thumbnail_uses_the_export_geometry_and_validates_the_frame",
+    "cli_cancellation_reaps_the_bundled_tool_and_its_child",
+    "cli_rejects_redirected_categories_but_accepts_a_selected_root_alias",
+    "cli_concurrent_lossless_exports_preserve_names_pixels_and_existing_files",
+    "cli_download_plan_is_offline_and_canonical",
+    "cli_trim_rejects_bad_intervals_before_launching_ffmpeg",
+    "cli_qr_encodes_the_exact_stdin_bytes",
+    "cli_narration_checks_identity_preserves_length_and_refuses_overwrites",
+    "cli_routes_both_mac_entry_points_and_rejects_bad_requests_without_output",
+    "engine::download::tests::youtube_sizes_are_capped_in_every_mode",
+    "engine::mac_tools::platform_names_and_bundle_minimum",
+    "engine::link_tests::platforms",
+    "narration_core::tests::tune_targets_speech_and_rejects_silence",
+    "split::split_block_continuity",
+    "split::split_sample_preserves_peaks_and_quantization",
+    "engine::mac_media::narration_gain_requires_consistent_levels_and_respects_the_slider",
+    "engine::link_tests::instagram_links_and_formats",
+    "engine::every_error_has_english_text",
+    "engine::link_tests::shorts_and_tiktok",
+    "engine::link_tests::additional_downloaders",
+    "engine::mac_media::require_finite_loudness_on_both_sides",
+    "engine::export_keeps_existing_files",
+    "engine::public_links::shared_link_contract",
+    "narration_core::tests::chain_limits_loud_input_and_wav_header_is_valid",
+    "mega::tests::converter_choices_match_the_engine",
+    "media_mega_treats_percent_patterns_as_literal_image_paths",
+    "media_mega_skips_bitmap_subtitles_before_the_first_text_track",
+    "media_damaged_input_and_removed_silence_never_publish_header_only_files",
+    "media_trim_preserves_a_held_frame_and_audio_before_the_first_picture",
+    "media_tiny_avif_from_an_ffmpeg_only_format_keeps_its_visible_size",
+    "media_frame_uses_the_container_clock_even_on_a_coarse_track",
+    "media_filters_keep_the_start_and_tail_in_sync",
+    "media_repeat_keeps_audio_before_the_first_picture",
+    "media_avif_keeps_odd_edges_on_opaque_images",
+    "media_speed_scales_the_delay_of_either_stream",
+    "media_avif_keeps_the_visible_frame_and_opacity_in_both_directions",
+    "media_variable_rate_seek_and_transcodes_retain_the_last_frame_duration",
+    "mega::combined_pdf_page_order_and_no_overwrite",
+    "engine::covered_video_is_a_separate_copy"
+  ],
+  "build_system_checks": 10,
+  "catalog": {
+    "tools": 103,
+    "panels": 19,
+    "languages": [
+      "de",
+      "en"
+    ]
+  },
+  "setup": {
+    "real_dialogs": false,
+    "simulated_button_cases": 6,
+    "native_sheet_renders": 32
+  }
+}

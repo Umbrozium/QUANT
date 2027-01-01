@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleName</key><string>QUANT Microphone</string>
+  <key>CFBundleIdentifier</key><string>org.quant-community.mac.virtual-mic.driver</string>
+  <key>CFBundleExecutable</key><string>QUANTMicrophone</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.1</string>
+  <key>CFBundleVersion</key><string>2</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>CFPlugInDynamicRegistration</key><false/>
+  <key>CFPlugInFactories</key>
+  <dict>
+    <key>82127EDB-9195-474C-B4E0-BFA72CF916C7</key><string>QUANTMicrophoneFactory</string>
+  </dict>
+  <key>CFPlugInTypes</key>
+  <dict>
+    <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+    <array><string>82127EDB-9195-474C-B4E0-BFA72CF916C7</string></array>
+  </dict>
+</dict>
+</plist>

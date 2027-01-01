@@ -1,0 +1,238 @@
+{
+  "image-to-pdf": {
+    "71": {
+      "wall_s": {
+        "median": 0.506104,
+        "values": [
+          0.51481,
+          0.506104,
+          0.499308
+        ]
+      },
+      "cpu_s": {
+        "median": 0.496761,
+        "values": [
+          0.50632,
+          0.496761,
+          0.490908
+        ]
+      },
+      "peak_combined_footprint_bytes": {
+        "median": 391152768,
+        "values": [
+          391152768,
+          390612072,
+          391726184
+        ]
+      },
+      "peak_combined_resident_bytes": {
+        "median": 407142400,
+        "values": [
+          407142400,
+          406618112,
+          407470080
+        ]
+      },
+      "observed_energy_j_lower_bound": {
+        "median": 3.159883013,
+        "values": [
+          3.159883013,
+          3.109609585,
+          3.172679944
+        ]
+      },
+      "sample_count": {
+        "median": 71,
+        "values": [
+          71,
+          71,
+          68
+        ]
+      },
+      "max_observed_processes": {
+        "median": 2,
+        "values": [
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    "original": {
+      "wall_s": {
+        "median": 0.486388,
+        "values": [
+          0.485055,
+          0.486388,
+          0.490552
+        ]
+      },
+      "cpu_s": {
+        "median": 0.495057,
+        "values": [
+          0.495057,
+          0.49391,
+          0.496528
+        ]
+      },
+      "peak_combined_footprint_bytes": {
+        "median": 391120024,
+        "values": [
+          393020568,
+          391120024,
+          391070848
+        ]
+      },
+      "peak_combined_resident_bytes": {
+        "median": 411025408,
+        "values": [
+          410910720,
+          411058176,
+          411025408
+        ]
+      },
+      "observed_energy_j_lower_bound": {
+        "median": 3.167944074,
+        "values": [
+          3.187602887,
+          3.167944074,
+          3.105486954
+        ]
+      },
+      "sample_count": {
+        "median": 67,
+        "values": [
+          66,
+          67,
+          68
+        ]
+      },
+      "max_observed_processes": {
+        "median": 2,
+        "values": [
+          2,
+          2,
+          2
+        ]
+      }
+    }
+  },
+  "video-compress": {
+    "71": {
+      "wall_s": {
+        "median": 0.70658,
+        "values": [
+          0.70658,
+          0.709703,
+          0.700688
+        ]
+      },
+      "cpu_s": {
+        "median": 2.646535,
+        "values": [
+          2.598391,
+          2.646535,
+          2.672514
+        ]
+      },
+      "peak_combined_footprint_bytes": {
+        "median": 390857880,
+        "values": [
+          390268056,
+          390857880,
+          391578776
+        ]
+      },
+      "peak_combined_resident_bytes": {
+        "median": 405782528,
+        "values": [
+          405192704,
+          405782528,
+          406503424
+        ]
+      },
+      "observed_energy_j_lower_bound": {
+        "median": 14.434109772,
+        "values": [
+          14.897536191,
+          14.352985703,
+          14.434109772
+        ]
+      },
+      "sample_count": {
+        "median": 95,
+        "values": [
+          95,
+          97,
+          94
+        ]
+      },
+      "max_observed_processes": {
+        "median": 2,
+        "values": [
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    "original": {
+      "wall_s": {
+        "median": 0.645065,
+        "values": [
+          0.645656,
+          0.645065,
+          0.643645
+        ]
+      },
+      "cpu_s": {
+        "median": 2.603064,
+        "values": [
+          2.614973,
+          2.603064,
+          2.588488
+        ]
+      },
+      "peak_combined_footprint_bytes": {
+        "median": 391759048,
+        "values": [
+          391759048,
+          392021192,
+          391431368
+        ]
+      },
+      "peak_combined_resident_bytes": {
+        "median": 410533888,
+        "values": [
+          410533888,
+          410796032,
+          410206208
+        ]
+      },
+      "observed_energy_j_lower_bound": {
+        "median": 14.395299013,
+        "values": [
+          14.413856148,
+          14.395299013,
+          14.317248532
+        ]
+      },
+      "sample_count": {
+        "median": 87,
+        "values": [
+          88,
+          87,
+          86
+        ]
+      },
+      "max_observed_processes": {
+        "median": 2,
+        "values": [
+          2,
+          2,
+          2
+        ]
+      }
+    }
+  }
+}

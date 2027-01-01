@@ -1,0 +1,2 @@
+sender,source,received,distinct,display_pulse_hz,video_callbacks_hz,normal_fps,sparse_fps,no_video_callbacks_fps,no_raf_fps,still_repeats,resume_source_ms,resume_link_ms,end_fps,end_hd_pct,end_h264_pct
+native-build10,882.5,781.5,780.0,60.0,4.9,27.835,29.2,28.8,28.435,0.0,146.0,251.0,29.0,80.755,100.0

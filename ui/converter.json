@@ -1,0 +1,19 @@
+{
+  "video": {
+    "input": ["mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv", "mpg", "mpeg", "ts", "mts", "m2ts", "3gp", "flv", "ogv", "vob", "mxf", "gif"],
+    "output": ["mp4", "mkv", "mov", "webm", "avi", "wmv", "mpg", "m4v", "3gp", "ts", "mts", "flv", "ogv", "gif"]
+  },
+  "audio": {
+    "input": ["mp3", "wav", "flac", "m4a", "aac", "opus", "ogg", "aiff", "aif", "wma", "ac3", "caf", "mp2", "oga", "amr", "ape", "alac", "mka"],
+    "output": ["mp3", "wav", "flac", "m4a", "aac", "opus", "ogg", "aiff", "wma", "ac3", "caf"]
+  },
+  "image": {
+    "input": ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif", "ico", "avif", "tga", "ppm", "pgm", "pbm", "jfif", "jpe", "apng"],
+    "output": ["png", "jpg", "webp", "bmp", "tiff", "ico", "avif", "tga", "ppm", "pdf"]
+  },
+  "subtitle": {
+    "input": ["srt", "vtt", "ass", "ssa"],
+    "output": ["srt", "vtt", "ass"]
+  },
+  "image2": ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif", "tga", "ppm", "pgm", "pbm"]
+}

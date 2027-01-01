@@ -72,11 +72,12 @@ pub struct Options {
     pub audio_rate: u16,
     pub hide: bool,
     pub sounds: bool,
-    // Recording, replay, save clip, open QUANT, screenshot. Older settings have fewer.
+    // Recording, replay, save clip, open QUANT, screenshot, text from the screen, stopwatch
+    // start, lap, reset and stop, side bar, live translation. Older settings have fewer.
     #[serde(deserialize_with = "saved_keys")]
     pub keys: [String; KEYS],
 }
-pub const KEYS: usize = 5;
+pub const KEYS: usize = 12;
 fn saved_keys<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<[String; KEYS], D::Error> {
@@ -129,6 +130,13 @@ impl Default for Options {
                 "Ctrl+Alt+F9".into(),
                 "Ctrl+Alt+F8".into(),
                 "Ctrl+Alt+F10".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             ],
@@ -779,6 +787,24 @@ fn cycle(
     })
 }
 
+/// Adds a line to capture.log beside the settings when a running capture was
+/// interrupted, so a stutter can be compared with the times in it.
+fn note(what: &str) {
+    if !cfg!(test) {
+        let _ = note_to(&super::dir().join("capture.log"), what);
+    }
+}
+fn note_to(path: &Path, what: &str) -> io::Result<()> {
+    // Start over instead of growing without end.
+    let fresh = fs::metadata(path).is_ok_and(|m| m.len() > 64 * 1024);
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(!fresh)
+        .truncate(fresh)
+        .open(path)?;
+    writeln!(file, "{}  {what}", stamp())
+}
 fn supervise(h: &Hub, mut attempt: impl FnMut() -> Result<()>) -> Result<()> {
     let mut delay = 200;
     loop {
@@ -788,6 +814,7 @@ fn supervise(h: &Hub, mut attempt: impl FnMut() -> Result<()>) -> Result<()> {
         let Err(error) = attempt() else {
             return Ok(());
         };
+        let fresh;
         {
             let mut s = h.0.lock().unwrap();
             if s.stopping {
@@ -799,6 +826,8 @@ fn supervise(h: &Hub, mut attempt: impl FnMut() -> Result<()>) -> Result<()> {
             if s.cfg.window != 0 || !(lost || unavailable) {
                 return Err(error);
             }
+            // Repeated tries during one interruption are not worth a line each.
+            fresh = !s.recovering || s.frames > 0;
             // The new display may have a different size. The native loop
             // already saved a requested clip and closed the recording.
             s.clip = false;
@@ -812,6 +841,9 @@ fn supervise(h: &Hub, mut attempt: impl FnMut() -> Result<()>) -> Result<()> {
             if let Some((_, ctx)) = &s.updates {
                 ctx.request_repaint();
             }
+        }
+        if fresh {
+            note(&format!("capture restarted: {error}"));
         }
         for _ in 0..delay / 50 {
             thread::sleep(Duration::from_millis(50));
@@ -937,6 +969,25 @@ fn fire(app: &AppHandle, i: usize) {
         super::shot::start(app, super::shot::Mode::Pick, false);
         return;
     }
+    if i == 5 {
+        super::shot::start(app, super::shot::Mode::Text, false);
+        return;
+    }
+    if i == 10 {
+        super::sidebar::toggle(app);
+        return;
+    }
+    if i == 11 {
+        // from live.rs: translates the whole display in place
+        super::vision::live::toggle(app);
+        return;
+    }
+    if i > 5 {
+        use super::stopwatch::{Key, press};
+        press([Key::Toggle, Key::Lap, Key::Reset, Key::Stop][i - 6]);
+        app.ctx.request_repaint();
+        return;
+    }
     let a = app.clone();
     thread::spawn(move || {
         if let Err(e) = dispatch(&a, ["record", "replay", "clip"][i]) {
@@ -1026,6 +1077,46 @@ pub(super) fn vk(name: &str) -> Result<u16> {
         }
     })
 }
+/// Shortcut name of a pressed key. `None` when no shortcut can use it.
+/// With Shift, egui reports the typed character, so "!" falls back to the 1 key.
+pub(super) fn pressed_name(
+    key: eframe::egui::Key,
+    physical: Option<eframe::egui::Key>,
+    down: impl Fn(u16) -> bool,
+) -> Option<String> {
+    [Some(key), physical]
+        .into_iter()
+        .flatten()
+        .map(|k| key_name(k, &down))
+        .find(|name| vk(name).is_ok())
+}
+/// egui reports the number pad as the main keys, but Windows gives it its own codes.
+fn key_name(key: eframe::egui::Key, down: impl Fn(u16) -> bool) -> String {
+    use eframe::egui::Key as K;
+    let egui_name = format!("{key:?}");
+    let name = match key {
+        K::Plus | K::Equals => "Equal",
+        K::Backtick => "Backquote",
+        K::OpenBracket => "BracketLeft",
+        K::CloseBracket => "BracketRight",
+        _ => egui_name
+            .strip_prefix("Num")
+            .filter(|digit| digit.len() == 1)
+            .unwrap_or(&egui_name),
+    };
+    let pad = match key {
+        K::Minus => "NumpadSubtract".into(),
+        K::Slash => "NumpadDivide".into(),
+        K::Plus => "NumpadAdd".into(),
+        K::Period | K::Comma => "NumpadDecimal".into(),
+        _ => format!("Numpad{name}"),
+    };
+    if name != "Enter" && vk(&pad).is_ok_and(down) {
+        pad
+    } else {
+        name.into()
+    }
+}
 pub fn binding(text: &str) -> Result<Binding> {
     parse_binding(text, true)
 }
@@ -1079,7 +1170,7 @@ fn parse_binding(text: &str, function_shortcuts: bool) -> Result<Binding> {
     }
     Ok(Binding::Chord(mods, keys))
 }
-fn down(k: u16) -> bool {
+pub(super) fn down(k: u16) -> bool {
     unsafe { GetAsyncKeyState(k as i32) as u16 & 0x8000 != 0 }
 }
 fn modifiers() -> u8 {
@@ -1518,7 +1609,7 @@ pub struct Sources {
     pub monitors: Vec<String>,
 }
 /// Windows of other apps, the front one first.
-fn open_windows() -> Vec<(usize, String)> {
+pub(super) fn open_windows() -> Vec<(usize, String)> {
     let mut windows: Vec<(usize, String)> = Vec::new();
     unsafe extern "system" fn collect(hwnd: *mut std::ffi::c_void, ptr: isize) -> i32 {
         unsafe {
@@ -1719,6 +1810,19 @@ mod tests {
         assert!(supervise(&h, || Err("captureDenied".into())).is_err());
         h.0.lock().unwrap().cfg.window = 1;
         assert!(supervise(&h, || Err("desktopDenied".into())).is_err());
+    }
+    #[test]
+    fn interruption_log_stays_small() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capture.log");
+        note_to(&path, "first").unwrap();
+        note_to(&path, "second").unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.lines().nth(1).unwrap().ends_with("  second"));
+        fs::write(&path, vec![b'x'; 65 * 1024]).unwrap();
+        note_to(&path, "third").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 1);
     }
     #[test]
     fn display_loss_restarts_and_stop_cancels() {
@@ -2205,6 +2309,36 @@ mod tests {
             binding(key).unwrap();
         }
         assert!(binding("Ctrl+Mouse9").is_err());
+    }
+    #[test]
+    fn recorded_keys_match_the_key_that_was_pressed() {
+        use eframe::egui::Key as K;
+        let name = |key, code| pressed_name(key, None, |k| k == code);
+        // The number pad and the main keys send different codes.
+        for (key, code) in [
+            (K::Minus, 109),
+            (K::Minus, 189),
+            (K::Slash, 111),
+            (K::Slash, 191),
+            (K::Plus, 107),
+            (K::Plus, 187),
+            (K::Period, 110),
+            (K::Comma, 110),
+            (K::Num5, 101),
+            (K::Num5, 53),
+            (K::Equals, 187),
+            (K::Backtick, 192),
+            (K::OpenBracket, 219),
+            (K::CloseBracket, 221),
+            (K::F9, 120),
+        ] {
+            assert_eq!(vk(&name(key, code).unwrap()), Ok(code), "{key:?}");
+        }
+        // Shift changes the character, not the key.
+        assert_eq!(
+            pressed_name(K::Exclamationmark, Some(K::Num1), |k| k == 49),
+            Some("1".into())
+        );
     }
     #[test]
     fn validate_options() {

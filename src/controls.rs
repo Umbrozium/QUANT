@@ -1,5 +1,5 @@
 use super::*;
-use layout::{BG, FIELD, LINE, MUTED, TEXT};
+use layout::{BG, FIELD, MUTED, TEXT};
 pub fn place(ui: &mut Ui, r: Rect, w: impl Widget) -> Response {
     ui.new_child(
         UiBuilder::new()
@@ -125,7 +125,13 @@ pub fn glide(ctx: &Context, id: Id, target: f32) -> f32 {
 }
 /// Eased 0 to 1 while `on`, for colours only.
 pub fn hover(ctx: &Context, id: Id, on: bool) -> f32 {
-    travel(ctx, id.with("hover-blend"), HOVER, f32::from(u8::from(on)))
+    // The quiet look answers at once and only fades out.
+    let length = match (layout::calm(), on) {
+        (false, _) => HOVER,
+        (true, true) => 0.,
+        (true, false) => MOVE,
+    };
+    travel(ctx, id.with("hover-blend"), length, f32::from(u8::from(on)))
 }
 /// The round handle of a slider. A soft ring appears under the pointer.
 pub fn knob(p: &Painter, at: Pos2, radius: f32, over: f32) {
@@ -351,7 +357,7 @@ pub fn row(ui: &mut Ui, label: &str, hint: &str, control: f32, strong: bool) -> 
     ui.painter().galley(pos, title, TEXT);
     if !label.is_empty() {
         ui.painter()
-            .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0_f32, LINE));
+            .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0_f32, layout::line()));
     }
     (
         r,
@@ -576,6 +582,29 @@ pub fn scaled_number<N: emath::Numeric>(
     max: N,
     scale: i32,
 ) {
+    slider(ui, label, v, min, max, 1., |value| {
+        if scale == 100 {
+            value
+                .custom_formatter(|n, _| format!("{:.2}", n / 100.))
+                .custom_parser(|s| s.replace(',', ".").parse::<f64>().ok().map(|n| n * 100.))
+        } else {
+            value
+        }
+    })
+}
+/// A slider for values with a decimal place, such as 0.5 dB steps.
+pub fn decimal(ui: &mut Ui, label: &str, v: &mut f32, min: f32, max: f32, step: f64, places: usize) {
+    slider(ui, label, v, min, max, step, |value| value.speed(step / 4.).fixed_decimals(places))
+}
+fn slider<N: emath::Numeric>(
+    ui: &mut Ui,
+    label: &str,
+    v: &mut N,
+    min: N,
+    max: N,
+    step: f64,
+    format: impl FnOnce(DragValue) -> DragValue,
+) {
     let small = compact(ui);
     let (_, area) = row(
         ui,
@@ -595,13 +624,13 @@ pub fn scaled_number<N: emath::Numeric>(
     let rail = bar.shrink2(vec2(7., 0.));
     if let Some(pos) = response.interact_pointer_pos() {
         let t = ((pos.x - rail.left()) / rail.width()).clamp(0., 1.);
-        *v = N::from_f64((from + (to - from) * t as f64).round())
+        *v = N::from_f64(((from + (to - from) * t as f64) / step).round() * step)
     }
     if response.has_focus() {
-        let step = ui.input(|i| {
+        let moves = ui.input(|i| {
             i.num_presses(Key::ArrowRight) as f64 - i.num_presses(Key::ArrowLeft) as f64
         });
-        *v = N::from_f64((v.to_f64() + step).clamp(from, to));
+        *v = N::from_f64((v.to_f64() + moves * step).clamp(from, to));
     }
     let t = ((v.to_f64() - from) / (to - from)).clamp(0., 1.) as f32;
     let x = rail.left() + rail.width() * t;
@@ -622,14 +651,7 @@ pub fn scaled_number<N: emath::Numeric>(
     let value = DragValue::new(v)
         .range(min..=max)
         .update_while_editing(false);
-    let value = if scale == 100 {
-        value
-            .custom_formatter(|n, _| format!("{:.2}", n / 100.))
-            .custom_parser(|s| s.replace(',', ".").parse::<f64>().ok().map(|n| n * 100.))
-    } else {
-        value
-    };
-    place(ui, num, value);
+    place(ui, num, format(value));
 }
 pub use super::popup::combo;
 pub fn dropdown(ui: &mut Ui, id: &str, label: &str, v: &mut String, choices: &[(String, String)]) {

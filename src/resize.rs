@@ -146,6 +146,11 @@ unsafe extern "system" fn hook(
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
+            // from desktop.rs: a desktop icon asks for its tool
+            WM_COPYDATA if desktop::received(l) => {
+                (*hooked).ctx.request_repaint();
+                return 1;
+            }
             WM_ENTERSIZEMOVE => ACTIVE.store(true, SeqCst),
             WM_EXITSIZEMOVE => {
                 ACTIVE.store(false, SeqCst);

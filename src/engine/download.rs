@@ -11,6 +11,12 @@ pub(super) fn configure(cmd: &mut Command, job: &Job, mode: Mode) -> Result<()> 
     use Mode::*;
     let kind = job.kind.as_str();
     let opt = job.option.as_str();
+    let audio = kind.ends_with("audio");
+    if !audio {
+        // The mp4 preset installs its own sorting preferences. Apply
+        // the recovery order last so a working direct URL can win.
+        cmd.args(["-t", "mp4"]);
+    }
     if mode == Checked {
         // Skip broken URLs during selection. Prefer direct transfers to fragmented media.
         cmd.args([
@@ -19,7 +25,7 @@ pub(super) fn configure(cmd: &mut Command, job: &Job, mode: Mode) -> Result<()> 
             "proto:https,res,vcodec:h264,acodec:aac",
         ]);
     }
-    if ONLINE.contains(&kind) && kind.ends_with("audio") && matches!(opt, "128" | "192" | "320") {
+    if ONLINE.contains(&kind) && audio && matches!(opt, "128" | "192" | "320") {
         let selector = match mode {
             Preferred => "ba/b",
             Combined => "b",
@@ -63,8 +69,31 @@ pub(super) fn configure(cmd: &mut Command, job: &Job, mode: Mode) -> Result<()> 
         // A higher-only source is scaled locally by cap_video.
         selector.push_str(&format!("/{}", select("")));
     }
-    cmd.args(["-t", "mp4", "-f", &selector]);
+    cmd.args(["-f", &selector]);
     Ok(())
+}
+
+/// Evaluate all three choices without starting yt-dlp. The Swift app adds
+/// only the local transport, progress and playback policy to this plan.
+#[cfg(target_os = "macos")]
+pub fn download_plan(job: &Job) -> Result<String> {
+    let Ok(url) = media_url(job) else { return Ok("null".into()) };
+    match (job.kind.as_str(), job.option.as_str()) {
+        ("tiktokvideo", "auto" | "clean") | ("instagramvideo", "") => {}
+        ("tiktokvideo" | "instagramvideo", _) => return Err("Neplatná kvalita.".into()),
+        _ => {}
+    }
+    let args = |mode| -> Result<Vec<String>> {
+        let mut cmd = Command::new("yt-dlp");
+        configure(&mut cmd, job, mode)?;
+        Ok(cmd.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect())
+    };
+    Ok(serde_json::json!({
+        "url": url,
+        "preferred": args(Mode::Preferred)?,
+        "combined": args(Mode::Combined)?,
+        "checked": args(Mode::Checked)?,
+    }).to_string())
 }
 
 fn terminal(error: &str) -> bool {
@@ -74,6 +103,7 @@ fn terminal(error: &str) -> bool {
         "video is private",
         "login required",
         "sign in",
+        "nejsi robot",
         "přihlášení",
         "prihlášení",
         "prihlaseni",

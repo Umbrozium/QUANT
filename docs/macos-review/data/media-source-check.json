@@ -1,0 +1,14 @@
+{
+  "original": {
+    "commit": "a02497c606b4b1e39222a0539a49b61e6e3a9e15",
+    "verified_blobs": 243,
+    "archive_crlf_normalized": [
+      "installer/build.ps1",
+      "portable.ps1",
+      "restore-tools.ps1",
+      "sestavit.ps1"
+    ],
+    "mismatches": [],
+    "caller_sha256": "2e1caff36c354142417bb9f92d12049cf9a59f697c2cddd4d0dd15f2a832f71f"
+  }
+}

@@ -19,6 +19,13 @@ pub struct Panel {
     needs_keys: bool,
     pub needs_source: bool,
 }
+#[cfg(test)]
+impl Panel {
+    pub(super) fn record_key(&mut self, index: usize) {
+        self.listen = Some(index);
+    }
+}
+const PROJECT: &str = "https://github.com/noqter/QUANT";
 const REPORTS: &str = "https://github.com/noqter/QUANT/issues";
 /// Everyone who wrote code in the project. Bots are left out.
 const CREDITS: [&str; 7] = [
@@ -341,7 +348,12 @@ impl App {
             if v[1] == 4 { "Mouse4" } else { "Mouse5" },
         ))
     }
+    /// True while the next key press is recorded as a shortcut.
+    pub fn recording_key(&self) -> bool {
+        self.record.listen.is_some() || self.click_session.binding
+    }
     pub fn cancel_bind(&mut self) {
+        self.click_session.binding = false;
         if self.record.listen.take().is_some() {
             let _ = capture::keys_pause(self.a.clone(), false);
         }
@@ -1311,6 +1323,13 @@ impl App {
                     t("Uložit klip", "Save clip"),
                     t("Otevřít QUANT", "Open QUANT"),
                     t("Snímek obrazovky", "Screenshot"),
+                    t("Zkopírovat text z obrazovky", "Copy text from screen"),
+                    t("Stopky: start a pauza", "Stopwatch: start and pause"),
+                    t("Stopky: kolo", "Stopwatch: lap"),
+                    t("Stopky: reset", "Stopwatch: reset"),
+                    t("Stopky: stop a skrýt", "Stopwatch: stop and hide"),
+                    t("Postranní lišta", "Side bar"),
+                    t("Živý překlad obrazovky", "Live screen translation"),
                 ]
                 .iter()
                 .enumerate()
@@ -1382,8 +1401,8 @@ impl App {
                     let key = ui.input(|i| {
                         i.events.iter().find_map(|e| match e {
                             EventKey::Key {
-                                key, pressed: true, ..
-                            } => Some(format!("{key:?}").replace("Num", "")),
+                                key, physical_key, pressed: true, ..
+                            } => capture::pressed_name(*key, *physical_key, capture::down),
                             EventKey::PointerButton {
                                 button,
                                 pressed: true,
@@ -1547,8 +1566,8 @@ impl App {
             &mut self.p.show_record,
             t("Čas nahrávání na obrazovce", "On-screen recording timer"),
             t(
-                "Vpravo nahoře i při hraní.",
-                "Top right, even while playing.",
+                "Vidět i při hraní. Roh vybereš ve Vzhledu.",
+                "Visible even while playing. Choose the corner in Look.",
             ),
             true,
         );
@@ -1595,14 +1614,17 @@ impl App {
             true,
         ) && self.a.hwnd != 0
         {
-            let command = format!(
-                r#""{}" --autostart"#,
-                std::env::current_exe().unwrap().display()
-            );
-            if let Err(e) = system::set_autostart("QUANT", self.auto.then_some(command.as_str())) {
-                self.notice = e;
-                self.auto = !self.auto;
-            }
+            self.save_startup();
+        }
+    }
+    pub(super) fn save_startup(&mut self) {
+        let command = format!(
+            r#""{}" --autostart"#,
+            std::env::current_exe().unwrap().display()
+        );
+        if let Err(e) = system::set_autostart("QUANT", self.auto.then_some(command.as_str())) {
+            self.notice = e;
+            self.auto = !self.auto;
         }
     }
     pub fn settings(&mut self, ui: &mut Ui) {
@@ -1769,6 +1791,14 @@ impl App {
                 }
             }
         });
+        ui.add_space(6.);
+        let r = ui.allocate_space(vec2(ui.available_width(), 34.)).1;
+        if controls::choice(ui, r, t("Projekt QUANT na GitHubu", "QUANT on GitHub"), false)
+            .on_hover_text(PROJECT)
+            .clicked()
+        {
+            ui.ctx().open_url(OpenUrl::new_tab(PROJECT));
+        }
         ui.add_space(10.);
         ui.horizontal(|ui| {
             ui.label(
@@ -1845,9 +1875,12 @@ impl App {
         if link.is_none() && !draft.trim().is_empty() {
             hint(ui, t("Zkrať popis. Podrobnosti můžeš doplnit na GitHubu.", "Shorten the report. Add details on GitHub."));
         }
-        let btn = Button::new(t("Pokračovat na GitHub", "Continue to GitHub"))
-            .min_size(vec2(ui.available_width(), if self.p.compact { 32. } else { 40. }));
-        if ui.add_enabled(link.is_some(), btn).clicked() && let Some(url) = link {
+        let send = ui
+            .add_enabled_ui(link.is_some(), |ui| {
+                layout::action_cell(ui, t("Pokračovat na GitHub", "Continue to GitHub"), false)
+            })
+            .inner;
+        if send && let Some(url) = link {
             ui.ctx().open_url(OpenUrl::new_tab(url));
         }
         ui.horizontal_wrapped(|ui| {
@@ -1912,8 +1945,10 @@ impl App {
             } else {
                 t("vlastní prodlevy", "per-point delays").to_owned()
             };
+            // The stop key comes last and must stay visible in the compact window.
+            let dot = if small { " · " } else { "   ·   " };
             format!(
-                "{delay}   ·   {cycles}   ·   {} {} s   ·   {} {}",
+                "{delay}{dot}{cycles}{dot}{} {} s{dot}{} {}",
                 t("start za", "start in"),
                 p.countdown,
                 "stop",
@@ -2052,8 +2087,8 @@ impl App {
             if s.binding
                 && let Some(key) = ui.input(|i| {
                     i.events.iter().find_map(|e| match e {
-                        EventKey::Key { key, pressed: true, .. } => {
-                            Some(format!("{key:?}").replace("Num", ""))
+                        EventKey::Key { key, physical_key, pressed: true, .. } => {
+                            capture::pressed_name(*key, *physical_key, capture::down)
                         }
                         _ => None,
                     })

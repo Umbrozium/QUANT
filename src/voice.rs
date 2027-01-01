@@ -396,10 +396,8 @@ impl Panel {
         {
             self.devices = None;
         }
-        ui.horizontal(|ui| {
-            ui.label(t("Výstup", "Output"));
-            ui.add(Slider::new(self.gain.get_or_insert(45), 0..=100).suffix(" %"));
-        });
+        let gain = self.gain.get_or_insert(45);
+        controls::number(ui, t("Výstup (%)", "Output (%)"), gain, 0, 100);
     }
     pub fn ui(&mut self, ui: &mut Ui, en: bool, real: bool) {
         let t = |cs, en_| tr(en, cs, en_);
@@ -476,16 +474,8 @@ impl Panel {
             ui.colored_label(RED, &self.message);
         }
         if self.mode == 0 {
-            ui.add(
-                Slider::new(&mut self.pitch, -9.0..=9.0)
-                    .step_by(0.5)
-                    .text(t("Půltóny", "Semitones")),
-            );
-            ui.add(
-                Slider::new(&mut self.tone, -0.75..=0.75)
-                    .step_by(0.05)
-                    .text(t("Barva", "Tone")),
-            );
+            controls::decimal(ui, t("Půltóny", "Semitones"), &mut self.pitch, -9., 9., 0.5, 1);
+            controls::decimal(ui, t("Barva", "Tone"), &mut self.tone, -0.75, 0.75, 0.05, 2);
             ui.colored_label(
                 MUTED,
                 t(

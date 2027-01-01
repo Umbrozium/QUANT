@@ -6,7 +6,7 @@ use windows_sys::Win32::System::Registry::*;
 
 // Query allocation only when requested. A file may disappear or deny
 // metadata access during a scan, so retain its known length as a fallback.
-fn allocated(path: &Path, meta: &fs::Metadata) -> Option<u64> {
+fn allocated(path: &Path, attributes: u32) -> Option<u64> {
     use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::{
         Foundation::{GetLastError, SetLastError},
@@ -16,7 +16,7 @@ fn allocated(path: &Path, meta: &fs::Metadata) -> Option<u64> {
             GetFileInformationByHandleEx,
         },
     };
-    if meta.file_attributes() & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED) != 0 {
+    if attributes & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED) != 0 {
         let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
         let mut high = 0;
         unsafe {
@@ -40,12 +40,23 @@ fn allocated(path: &Path, meta: &fs::Metadata) -> Option<u64> {
     (ok != 0).then_some(info.AllocationSize.try_into().ok()?)
 }
 
+/// Set QUANT_SCAN to a folder to time a real scan.
+#[test]
+fn scan_speed() {
+    let Some(root) = std::env::var_os("QUANT_SCAN") else { return };
+    let since = Instant::now();
+    let (stop, count) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let tree = Tree::scan_with_status(root.into(), &stop, &count, &Mutex::default(), false).unwrap();
+    println!("{} items, {} in {:.2?}, denied {}, links {}",
+        tree.nodes.len(), human(tree.nodes[0].size), since.elapsed(), tree.inaccessible, tree.links);
+}
+
 #[test]
 fn allocated_scan_matches_file_allocation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("allocated.bin");
     fs::write(&path, vec![1u8; 8193]).unwrap();
-    let expected = allocated(&path, &path.metadata().unwrap()).unwrap();
+    let expected = allocated(&path, path.metadata().unwrap().file_attributes()).unwrap();
     let tree = Tree::scan_with_status(dir.path().into(), &AtomicBool::new(false),
         &AtomicUsize::new(0), &Mutex::default(), true).unwrap();
     assert_eq!(tree.nodes[0].size, expected);
@@ -183,69 +194,81 @@ impl Tree {
             return Err("root".into());
         }
         let mut tree = Self::new(root);
-        let mut stack = vec![0];
         let mut bytes = 0u64;
-        while let Some(parent) = stack.pop() {
-            if stop.load(SeqCst) {
-                return Err("cancel".into());
+        // A file with several names (hard links) takes its space only once.
+        // Links are never followed, so the scan stays on one volume.
+        let ids_count = ntfs(&tree.root);
+        let mut seen = std::collections::HashSet::new();
+        let walk = Walk::default();
+        let (tx, rx) = mpsc::channel();
+        // Reading a folder mostly waits for the system, so use a few more
+        // threads than a CPU bound job would.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 16);
+        let done: Result<()> = std::thread::scope(|scope| {
+            for _ in 0..threads {
+                let (tx, walk) = (tx.clone(), &walk);
+                scope.spawn(move || {
+                    let mut buffer = vec![0u64; 8192];
+                    while let Some((id, path)) = walk.next() {
+                        let _ = tx.send((id, Folder::read(&path, on_disk, stop, &mut buffer), path));
+                    }
+                });
             }
-            let path = tree.path(parent);
-            let entries = match fs::read_dir(&path) {
-                Ok(v) => v,
-                Err(_) if parent == 0 => return Err("access".into()),
-                Err(_) => {
-                    tree.denied(&path);
-                    continue;
+            drop(tx);
+            walk.push(vec![(0, tree.root.clone())]);
+            // Only this thread builds the tree. A folder is always added before
+            // its content, which `finish` relies on.
+            let mut open = 1;
+            let mut shown = Instant::now();
+            let result = loop {
+                if open == 0 {
+                    break Ok(());
                 }
-            };
-            for item in entries {
+                let Ok((parent, folder, path)) = rx.recv() else {
+                    break Err(String::from("access"));
+                };
                 if stop.load(SeqCst) {
-                    return Err("cancel".into());
+                    break Err("cancel".into());
                 }
-                let Ok(e) = item else {
+                open -= 1;
+                let Some(folder) = folder else {
+                    if parent == 0 {
+                        break Err(String::from("access"));
+                    }
                     tree.denied(&path);
                     continue;
                 };
-                let Ok(meta) = e.metadata() else {
-                    tree.denied(&e.path());
-                    continue;
-                };
-                // Never follow junctions into another volume or back into a parent.
-                if meta.file_attributes() & 0x400 != 0 {
-                    tree.links += 1;
-                    continue;
+                tree.links += folder.links;
+                for path in &folder.denied {
+                    tree.denied(path);
                 }
-                let Ok(name) = e.file_name().into_string() else {
-                    tree.denied(&e.path());
-                    continue;
-                };
-                let id = tree.add(
-                    parent,
-                    &name,
-                    meta.is_dir(),
-                    if !meta.is_file() {
-                        0
-                    } else if on_disk {
-                        allocated(&e.path(), &meta).unwrap_or(meta.len())
-                    } else {
-                        meta.len()
-                    },
-                );
-                if meta.is_dir() {
-                    stack.push(id);
+                let mut next = Vec::new();
+                for item in folder.items {
+                    let again = ids_count && item.id != 0 && !seen.insert(item.id);
+                    let size = if again { 0 } else { item.size };
+                    let id = tree.add(parent, &item.name, item.dir, size);
+                    if item.dir {
+                        next.push((id, path.join(&item.name)));
+                    }
+                    bytes = bytes.saturating_add(size);
                 }
-                bytes = bytes.saturating_add(tree.nodes[id].size);
-                if id % 512 == 0 {
+                open += next.len();
+                walk.push(next);
+                if shown.elapsed() > Duration::from_millis(30) {
+                    shown = Instant::now();
                     *status.lock().unwrap() = Progress {
                         bytes,
-                        path: path.clone(),
+                        path,
                         skipped: tree.inaccessible + tree.links,
                         sorting: false,
                     };
-                    progress.store(id, SeqCst);
+                    progress.store(tree.nodes.len() - 1, SeqCst);
                 }
-            }
-        }
+            };
+            walk.close();
+            result
+        });
+        done?;
         progress.store(tree.nodes.len() - 1, SeqCst);
         *status.lock().unwrap() = Progress {
             bytes,
@@ -287,6 +310,178 @@ impl Tree {
             .map(|Reverse((_, id))| id)
             .collect();
         Ok(())
+    }
+}
+/// Folders waiting for a free thread.
+#[derive(Default)]
+struct Walk {
+    /// The folders, and true once the scan has ended.
+    list: Mutex<(Vec<(usize, PathBuf)>, bool)>,
+    changed: std::sync::Condvar,
+}
+impl Walk {
+    fn push(&self, folders: Vec<(usize, PathBuf)>) {
+        self.list.lock().unwrap().0.extend(folders);
+        self.changed.notify_all();
+    }
+    fn close(&self) {
+        self.list.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+    /// Waits for a folder. None means that the scan is over.
+    fn next(&self) -> Option<(usize, PathBuf)> {
+        let mut list = self.list.lock().unwrap();
+        loop {
+            if list.1 {
+                return None;
+            }
+            if let Some(folder) = list.0.pop() {
+                return Some(folder);
+            }
+            list = self.changed.wait(list).unwrap();
+        }
+    }
+}
+struct Item {
+    name: String,
+    dir: bool,
+    size: u64,
+    /// The file's number on its volume, or 0 when it is unknown or a folder.
+    id: u64,
+}
+/// Whether the folder is on NTFS, where a file ID names one file.
+fn ntfs(folder: &Path) -> bool {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, GetVolumeInformationByHandleW};
+    let Ok(file) = fs::OpenOptions::new().access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder) else { return false };
+    let mut name = [0u16; 32];
+    let none = std::ptr::null_mut::<u32>();
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(file.as_raw_handle(), none.cast(), 0, none, none, none,
+            name.as_mut_ptr(), name.len() as u32)
+    };
+    ok != 0 && name[..5] == [78, 84, 70, 83, 0]
+}
+/// One row of a folder listing.
+struct Listed {
+    name: std::ffi::OsString,
+    attributes: u32,
+    size: u64,
+    id: u64,
+}
+/// The rows of a folder and the paths that could not be read.
+type Listing = (Vec<Listed>, Vec<PathBuf>);
+/// Lists a folder with each file's ID, without opening any file. None where
+/// Windows or the file system cannot, such as on some network drives.
+fn list_with_ids(path: &Path, buffer: &mut [u64], stop: &AtomicBool) -> Option<Listing> {
+    use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NO_MORE_FILES, GetLastError},
+        Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
+            FileIdBothDirectoryInfo, GetFileInformationByHandleEx,
+        },
+    };
+    let folder = fs::OpenOptions::new().access_mode(FILE_LIST_DIRECTORY)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path).ok()?;
+    let mut rows = Vec::new();
+    let mut first = true;
+    while !stop.load(SeqCst) {
+        let ok = unsafe {
+            GetFileInformationByHandleEx(folder.as_raw_handle(), FileIdBothDirectoryInfo,
+                buffer.as_mut_ptr().cast(), size_of_val(buffer) as u32)
+        };
+        if ok == 0 {
+            if unsafe { GetLastError() } == ERROR_NO_MORE_FILES {
+                break;
+            }
+            return (!first).then(|| (rows, vec![path.to_owned()]));
+        }
+        first = false;
+        let mut at = buffer.as_ptr().cast::<u8>();
+        loop {
+            // Windows fills the buffer with aligned entries, each one followed
+            // by the rest of its name.
+            let entry = at.cast::<FILE_ID_BOTH_DIR_INFO>();
+            let next = unsafe {
+                let name = std::slice::from_raw_parts(
+                    (&raw const (*entry).FileName).cast::<u16>(),
+                    (*entry).FileNameLength as usize / 2,
+                );
+                if name != [46] && name != [46, 46] {
+                    rows.push(Listed {
+                        name: std::ffi::OsString::from_wide(name),
+                        attributes: (*entry).FileAttributes,
+                        size: (*entry).EndOfFile as u64,
+                        id: (*entry).FileId as u64,
+                    });
+                }
+                (*entry).NextEntryOffset as usize
+            };
+            if next == 0 {
+                break;
+            }
+            at = unsafe { at.add(next) };
+        }
+    }
+    Some((rows, vec![]))
+}
+/// The plain listing, for where IDs are not offered.
+fn list_by_name(path: &Path) -> Option<Listing> {
+    let (mut rows, mut denied) = (Vec::new(), Vec::new());
+    for item in fs::read_dir(path).ok()? {
+        let Ok(e) = item else {
+            denied.push(path.to_owned());
+            continue;
+        };
+        let Ok(meta) = e.metadata() else {
+            denied.push(e.path());
+            continue;
+        };
+        rows.push(Listed { name: e.file_name(), attributes: meta.file_attributes(), size: meta.len(), id: 0 });
+    }
+    Some((rows, denied))
+}
+/// What one thread found in one folder.
+#[derive(Default)]
+struct Folder {
+    items: Vec<Item>,
+    denied: Vec<PathBuf>,
+    links: usize,
+}
+impl Folder {
+    /// None when Windows does not let us list the folder.
+    fn read(path: &Path, on_disk: bool, stop: &AtomicBool, buffer: &mut [u64]) -> Option<Self> {
+        let (rows, denied) = list_with_ids(path, buffer, stop).or_else(|| list_by_name(path))?;
+        let mut folder = Self { denied, ..Default::default() };
+        for row in rows {
+            if stop.load(SeqCst) {
+                break;
+            }
+            // Never follow junctions into another volume or back into a parent.
+            if row.attributes & 0x400 != 0 {
+                folder.links += 1;
+                continue;
+            }
+            let name = match row.name.into_string() {
+                Ok(name) => name,
+                Err(name) => {
+                    folder.denied.push(path.join(name));
+                    continue;
+                }
+            };
+            let dir = row.attributes & 0x10 != 0;
+            let size = if dir {
+                0
+            } else if on_disk {
+                allocated(&path.join(&name), row.attributes).unwrap_or(row.size)
+            } else {
+                row.size
+            };
+            folder.items.push(Item { name, dir, size, id: if dir { 0 } else { row.id } });
+        }
+        Some(folder)
     }
 }
 #[derive(Default)]
@@ -712,7 +907,9 @@ fn tiles(
     if ids.is_empty() || !rect.intersects(visible) || rect.width() < 1. || rect.height() < 1. {
         return;
     }
-    if ids.len() == 1 {
+    // Entries too small to tell apart share one tile, shown as the largest of
+    // them. Without this a folder with 100,000 files drew as many tiles.
+    if ids.len() == 1 || rect.width().max(rect.height()) < 6. {
         draw(ids[0], rect);
         return;
     }
@@ -832,7 +1029,8 @@ impl Map {
             if !block.is_positive() {
                 continue;
             }
-            p.rect_filled(block, 4, bg);
+            // Round corners are invisible on a tiny tile and cost many vertices.
+            p.rect_filled(block, if block.width().min(block.height()) < 8. { 0 } else { 4 }, bg);
             if hit {
                 p.rect_stroke(block, 4, Stroke::new(1.3_f32, green()), StrokeKind::Inside);
             }
@@ -959,6 +1157,31 @@ impl Map {
         None
     }
 }
+/// The list rows that match the search. A big folder is checked a few
+/// milliseconds per frame, so typing and scrolling never wait for it.
+#[derive(Default)]
+struct Search {
+    /// What the rows were found for: the query, the folder and "largest files".
+    of: (String, usize, bool),
+    ids: Vec<usize>,
+    checked: usize,
+}
+impl Search {
+    /// Checks more of `source` and returns true once all of it is done.
+    fn update(&mut self, tree: &Tree, source: &[usize], query: &str, here: usize, big: bool) -> bool {
+        if self.of.0 != query || self.of.1 != here || self.of.2 != big {
+            *self = Self { of: (query.to_owned(), here, big), ..Default::default() };
+        }
+        let since = Instant::now();
+        while self.checked < source.len() && since.elapsed() < Duration::from_millis(8) {
+            let end = source.len().min(self.checked + 1000);
+            let found = source[self.checked..end].iter().copied();
+            self.ids.extend(found.filter(|&i| tree.name(i).to_lowercase().contains(query)));
+            self.checked = end;
+        }
+        self.checked == source.len()
+    }
+}
 #[derive(Default)]
 pub struct Panel {
     on_disk: bool,
@@ -979,6 +1202,7 @@ pub struct Panel {
     recycle: Option<(usize, u64)>,
     recycling: Option<(usize, mpsc::Receiver<bool>)>,
     query: String,
+    search: Search,
     sort: bool,
     big: bool,
     notice: String,
@@ -1084,6 +1308,7 @@ impl Panel {
         self.confirm = false;
         self.trash = None;
         self.query.clear();
+        self.search = Search::default();
         self.notice.clear();
         self.choose = false;
         self.big = false;
@@ -1301,12 +1526,18 @@ impl Panel {
                 return;
             }
         }
-        if controls::tabs(
-            ui,
-            "storage",
-            &mut self.tab,
-            &[t("Mapa", "Map"), t("Seznam", "List"), t("Aplikace", "Apps")],
-        ) {
+        // Map and list show the same scan. Before it there is only a disk to choose.
+        let before = self.tab;
+        if self.choose || self.tree.is_none() {
+            let mut tab = usize::from(self.tab == 2);
+            if controls::tabs(ui, "storage-start", &mut tab, &[t("Disk", "Disk"), t("Aplikace", "Apps")]) {
+                self.tab = tab * 2;
+            }
+        } else {
+            let names = [t("Mapa", "Map"), t("Seznam", "List"), t("Aplikace", "Apps")];
+            controls::tabs(ui, "storage", &mut self.tab, &names);
+        }
+        if self.tab != before {
             self.reset();
             if real && self.tab == 2 {
                 self.apps = installed();
@@ -1419,16 +1650,15 @@ impl Panel {
             } else {
                 tree.children(self.here)
             };
-            let filtered;
+            let mut done = true;
             let ids = if q.is_empty() {
                 ids
             } else {
-                filtered = ids
-                    .iter()
-                    .copied()
-                    .filter(|&i| tree.name(i).to_lowercase().contains(&q))
-                    .collect::<Vec<_>>();
-                &filtered
+                done = self.search.update(tree, ids, &q, self.here, self.big);
+                if !done {
+                    ui.ctx().request_repaint();
+                }
+                &self.search.ids
             };
             let h = (ui.ctx().screen_rect().height() - 255.).max(130.);
             ScrollArea::vertical()
@@ -1448,7 +1678,11 @@ impl Panel {
                     }
                 });
             if ids.is_empty() {
-                ui.label(t("Žádné položky", "No entries"));
+                ui.label(if done {
+                    t("Žádné položky", "No entries")
+                } else {
+                    t("Hledám…", "Searching…")
+                });
             }
         }
         ui.label(
@@ -2005,6 +2239,49 @@ fn scan_survives_switching_tools() {
     assert!(!panel.recycling());
     assert_eq!(panel.tree.as_ref().unwrap().nodes[0].size, 0);
     assert!(dir.path().join("test").exists());
+}
+#[test]
+fn search_finds_every_match_over_several_frames() {
+    let mut tree = Tree::new(PathBuf::from("C:/"));
+    for i in 0..30_000 {
+        tree.add(0, if i % 3 == 0 { "Photo.jpg" } else { "note.txt" }, false, 1);
+    }
+    let mut search = Search::default();
+    while !search.update(&tree, tree.children(0), "photo", 0, false) {}
+    assert_eq!(search.ids.len(), 10_000);
+    // Another query starts over.
+    while !search.update(&tree, tree.children(0), "note", 0, false) {}
+    assert_eq!(search.ids.len(), 20_000);
+}
+#[test]
+fn tiny_entries_share_tiles() {
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(300., 400.));
+    let ids: Vec<_> = (0..100_000).collect();
+    let sums: Vec<_> = (0..=100_000).map(f64::from).collect();
+    let (mut count, mut area) = (0, 0.);
+    tiles(&ids, &sums, r, r, &mut |_, t| {
+        count += 1;
+        area += t.area();
+    });
+    assert!(count < 15_000, "{count}");
+    assert!((area - r.area()).abs() < 100., "{area}");
+}
+#[test]
+fn hard_links_count_once_and_long_paths_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("first"), [1u8; 5000]).unwrap();
+    fs::hard_link(dir.path().join("first"), dir.path().join("second")).unwrap();
+    let mut deep = dir.path().to_owned();
+    for _ in 0..6 {
+        deep.push("a folder with a rather long name, fifty characters long");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("far"), [1u8; 300]).unwrap();
+    let tree = Tree::scan(dir.path().into(), &AtomicBool::new(false), &AtomicUsize::new(0)).unwrap();
+    assert_eq!(tree.inaccessible, 0);
+    assert_eq!(tree.nodes[0].size, 5300);
+    // Both names stay in the list.
+    assert_eq!(tree.children(0).len(), 3);
 }
 #[test]
 fn layout_ratios() {

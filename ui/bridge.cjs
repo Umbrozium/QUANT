@@ -6,26 +6,208 @@ const send = data => process.stdout.write(JSON.stringify(data) + '\n');
 let config, client, code, approved=false, last=Date.now(), frame, text='', obs='', origin='';
 const route = '/' + crypto.randomBytes(20).toString('base64url') + '/';
 const audio=[];
+const speakerStates=new Set(['starting','waiting','silent','playing','interrupted','failed','stopped']);
+let speakerSequence=0;
+// Diagnostics are optional and scoped to the paired Mac speaker. Only pass
+// a fixed status and bounded numbers to the desktop, never browser strings.
+function speakerReport(res,body){
+  try{
+    const {state,peak,bufferMs,seq}=JSON.parse(body.toString());
+    if(!speakerStates.has(state)||!Number.isInteger(peak)||peak<0||peak>100||
+       !Number.isInteger(bufferMs)||bufferMs<0||bufferMs>1000||
+       !Number.isInteger(seq)||seq<1||seq>2147483647)return reply(res,400);
+    if(seq>speakerSequence){
+      speakerSequence=seq;
+      send({speaker:{state,peak,bufferMs,seq}})
+    }
+    return reply(res,204)
+  }catch{return reply(res,400)}
+}
 const watchers=new Set();
-let latest=0,frames=0,since=Date.now(),fps=0;
-function publish(image){
+let obsGeneration=0;
+// Optional macOS-only output. Only a paired, explicitly approved camera
+// starts this loopback listener. Other platforms don't ship the module.
+let relay,relayPlaying=false,relayJPEG=0,relayGeneration=0;
+function resetRelay(){
+  if(relayJPEG){relayJPEG=0;send({relayJPEG:0})}
+  relay?.reset()
+}
+function startRelay(){
+  if(relay||!config.lemur||!config.binaryPreview||config.mode!=='wificam')return;
+  try{
+    const {port,token}=config.lemur;
+    relay=require('./mac-rtsp.cjs').createRelay({port,token,onState(state){
+      relayPlaying=state==='playing';
+      if(!relayPlaying&&relayJPEG)resetRelay();
+      send({relay:state})
+    }})
+  }catch{send({relay:'error'})}
+}
+let latest=0,fps=0,lastPreview=-Infinity;
+const arrivals=[];
+let jpegReason='';
+const jpegReasons=new Set(['api','setup','profile','startup','input','encoder','output','bitstream',
+  'timeout','stalled','slow','network','decoder','order','transport','extension']);
+// Only the Mac opts into binary preview packets. A big-endian length (whose
+// first byte is always zero) and one fps byte precede the original JPEG.
+// Keep at most one waiting frame when the pipe is busy. OBS runs independently.
+let pendingPreview=null;
+function writePreview(image){
+  if(process.stdout.writableNeedDrain){pendingPreview=image;return}
+  const header=Buffer.allocUnsafe(5);
+  header.writeUInt32BE(image.length);header[4]=fps;
+  process.stdout.write(Buffer.concat([header,image]));
+}
+process.stdout.on('drain',()=>{
+  if(pendingPreview){
+    const next=pendingPreview;pendingPreview=null;
+    writePreview(next)
+  }
+});
+function countArrival(){
+  const now=performance.now();
+  arrivals.push(now);
+  while(now-arrivals[0]>1500||arrivals.length>180)arrivals.shift();
+  const elapsed=now-arrivals[0];
+  fps=elapsed>=600?Math.round((arrivals.length-1)*1000/elapsed):0;
+}
+function publishOBS(image){
   frame=image;
-  const now=Date.now();
-  if(++frames && now-since>=1000){fps=Math.round(1000*frames/(now-since));frames=0;since=now}
   for(const res of watchers){
-    if(res.writableNeedDrain||res.destroyed)continue;
+    if(res.writableNeedDrain||res.writableEnded||res.destroyed)continue;
     res.write('--quantframe\r\nContent-Type: image/jpeg\r\nContent-Length: '+image.length+'\r\n\r\n');
     res.write(image);res.write('\r\n');
   }
-  if(process.stdout.writableLength<100000&&now-(receive.sent||0)>=30){
-    send({jpeg:image.toString('base64'),fps});receive.sent=now
+}
+function publish(image){
+  if(videoLive||waitingVideo.size)resetVideo();
+  // Only encode when a local viewer is consuming JPEG fallback. Sequence
+  // numbers prevent late replies from crossing Clear or a camera switch.
+  if(relayPlaying&&!relayJPEG){relayJPEG=++relayGeneration;send({relayJPEG})}
+  publishOBS(image);
+  countArrival();
+  const now=performance.now();
+  if(config.binaryPreview)writePreview(image);
+  else if(process.stdout.writableLength<100000&&now-lastPreview>=30){
+    send({jpeg:image.toString('base64'),fps});lastPreview=now
   }
 }
+// The Mac decoder consumes predictive pictures in order. Never discard an
+// individual delta frame. After a gap, restart at an independent keyframe.
+let videoLive=false,videoFailed=false,videoSession=0;
+const waitingVideo=new Map(),snapshots=new Set();
+function resetVideo(discardThrough=latest){
+  videoLive=videoFailed=false;
+  resetRelay();
+  for(const finish of snapshots)finish(null);
+  // A new camera can already have an out-of-order delta in flight when
+  // the previous camera's delayed clear finally arrives.
+  for(const [previous,entry] of waitingVideo)if(previous<=discardThrough)entry.finish(200);
+}
+function snapshot(res){
+  if(snapshots.size>=6)return reply(res,429);
+  const timeout=setTimeout(()=>finish(null),900);
+  function finish(data){
+    if(!snapshots.delete(finish))return;
+    clearTimeout(timeout);
+    if(!res.destroyed)reply(res,data?200:204,data||'', 'image/jpeg')
+  }
+  snapshots.add(finish);
+  res.once('close',()=>finish(null));
+  if(snapshots.size===1)send({snapshot:videoSession});
+}
+function acceptVideo(req,res,bytes){
+  const seq=Number(req.headers['x-sequence']),previous=Number(req.headers['x-previous']||0);
+  if(!Number.isSafeInteger(seq)||seq<1||!Number.isSafeInteger(previous)||previous<0||previous>=seq)return reply(res,400);
+  if(seq<=latest)return reply(res,200);
+  const units=[];
+  for(let offset=0;offset<bytes.length;){
+    if(units.length===4||bytes.length-offset<5)return reply(res,400);
+    const kind=bytes[offset],size=bytes.readUInt32BE(offset+1);
+    offset+=5;
+    if((kind!==1&&kind!==2)||size<4||size>640000||size>bytes.length-offset)return reply(res,400);
+    units.push({kind,data:bytes.subarray(offset,offset+size)});
+    offset+=size
+  }
+  if(!units.length)return reply(res,400);
+  const reset=req.headers['x-reset']==='1';
+  if(reset&&(previous!==0||units[0].kind!==1))return reply(res,400);
+  if(previous>latest){
+    // Concurrent HTTPS requests can finish out of order on different sockets.
+    if(waitingVideo.size>=3||waitingVideo.has(previous))return reply(res,429);
+    const timeout=setTimeout(()=>finish(409),500);
+    function finish(status){
+      if(!waitingVideo.delete(previous))return;
+      clearTimeout(timeout);
+      if(!res.destroyed)reply(res,status)
+    }
+    waitingVideo.set(previous,{finish,resume(){
+      waitingVideo.delete(previous);clearTimeout(timeout);
+      if(!res.destroyed)acceptVideo(req,res,bytes)
+    }});
+    res.once('close',()=>{if(waitingVideo.get(previous)?.finish===finish)finish(409)});
+    return
+  }
+  if(videoFailed&&!reset)return reply(res,415);
+  if(previous&&previous!==latest)return reply(res,409);
+  if(!videoLive&&units[0].kind!==1)return reply(res,415);
+  if(process.stdout.writableLength>1048576)return reply(res,429);
+  // Keep OBS connected. A later delta may already be waiting for this key.
+  if(reset)resetVideo(seq-1);
+  else if(relayJPEG)resetRelay();
+  if(!videoLive){
+    jpegReason='';videoLive=true;frame=pendingPreview=null;
+    videoSession=(videoSession+1)>>>0;
+    arrivals.length=0
+  }
+  latest=seq;
+  for(const {kind,data} of units){
+    if(relayPlaying)relay.push(data);
+    countArrival();
+    const header=Buffer.allocUnsafe(9);
+    header.writeUInt32BE(data.length);
+    header[0]=kind|(watchers.size?4:0);
+    header[4]=fps;
+    header.writeUInt32BE(videoSession,5);
+    process.stdout.write(Buffer.concat([header,data]))
+  }
+  reply(res,200);
+  waitingVideo.get(seq)?.resume()
+}
 const limits = { deck:512, portal:0, speaker:0,  wificam:640000, wifimic:16384, clipboard:65536, second:0, touchpad:2048 };
+// WebKit checks AudioWorklet modules against script-src. Serve this fixed
+// processor from the paired microphone session instead of allowing blob scripts.
+const microphoneModule = `
+registerProcessor('pcm', class extends AudioWorkletProcessor {
+  constructor(){
+    super();
+    this.samples=new Float32Array(Math.round(sampleRate/50));
+    this.n=0;
+  }
+  process(inputs){
+    const channel=inputs[0]?.[0];
+    if(channel)for(const x of channel){
+      this.samples[this.n++]=x;
+      if(this.n===this.samples.length){
+        this.port.postMessage(this.samples);
+        this.n=0;
+      }
+    }
+    return true;
+  }
+});`;
 function reply(res, status, data='', type='text/plain; charset=utf-8'){
+  let policy="default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+  if(type.startsWith('text/html')){
+    const nonce=crypto.randomBytes(18).toString('base64url');
+    data=data.replace('<script>', '<script nonce="'+nonce+'">');
+    policy+="; script-src 'nonce-"+nonce+"'";
+    if(config.mode==='wifimic')policy+=" 'self'; worker-src 'self'";
+    policy+="; style-src 'unsafe-inline'; img-src 'self' blob:; media-src blob:; connect-src 'self'";
+  }
   res.writeHead(status, {'Content-Type':type, 'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer',
     'X-Content-Type-Options':'nosniff', 'X-Frame-Options':'DENY',
-    'Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; img-src 'self' blob:; media-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"});
+    'Content-Security-Policy':policy});
   res.end(data);
 }
 let tick=0,hits=0,entry,revision=0,deck=null;
@@ -54,6 +236,85 @@ function portal(req,res){
   req.on('data',()=>{last=Date.now()});
   req.pipe(upstream);
 }
+// The phone asks for a fresh key when it starts or becomes visible.
+// A new generation also prevents late writes from a previous codec switch.
+const mirrorPackets=[];
+let mirrorGeneration=0,mirrorCounter=0,mirrorGap=false,mirrorFailed=false,mirrorStarting=false;
+let mirrorLevel=0,mirrorProbe=0;
+let mirrorPaused=false;
+function selectMirror(video){
+  // A full-size first key can time out before we know the link speed.
+  // Start one step smaller and probe on existing GETs. After an overflow
+  // give the link longer to settle. Visibility changes only need a key.
+  const now=Date.now();
+  const maxLevel=(config.mirrorLevels||1)-1;
+  if(!video)mirrorLevel=0;
+  else if(!mirrorGeneration)mirrorLevel=Math.min(maxLevel,1);
+  else if(video==='1'&&!mirrorPaused){
+    if(mirrorFailed)return;
+    if(mirrorGap)mirrorLevel=Math.min(mirrorLevel+1,maxLevel);
+    else if(mirrorLevel&&now>=mirrorProbe&&mirrorPackets.length<=3)mirrorLevel--;
+    else return
+  }
+  mirrorProbe=now+(mirrorGap?15000:1500);
+  mirrorPaused=false;
+  waiting?.(false);
+  frame=null;
+  mirrorPackets.length=0;
+  mirrorGap=mirrorFailed=mirrorStarting=false;
+  mirrorGeneration=video?++mirrorCounter:0;
+  send({mirror:mirrorGeneration,mirrorLevel})
+}
+function queueMirror(message){
+  if(mirrorPaused||!mirrorGeneration||mirrorGap||mirrorFailed)return;
+  const [generation,kind,encoded]=message.split(':');
+  if(Number(generation)!==mirrorGeneration||!encoded||!['1','2'].includes(kind))return;
+  const data=Buffer.from(encoded,'base64');
+  if(kind==='1'){mirrorPackets.length=0;mirrorStarting=true}
+  // A large key can take longer to transfer than eight frame intervals.
+  // Keep the small dependent pictures while it travels, or every poll on
+  // a slow link would trigger another large key. Bound both bytes and time.
+  if(mirrorPackets.length>=(mirrorStarting?24:8)||
+     mirrorPackets.reduce((sum,p)=>sum+p.length,data.length+5)>1048576){
+    mirrorPackets.length=0;mirrorGap=true;return
+  }
+  const header=Buffer.allocUnsafe(5);
+  header[0]=Number(kind);header.writeUInt32BE(data.length,1);
+  mirrorPackets.push(Buffer.concat([header,data]));
+  waiting?.(true)
+}
+// One long poll per approved phone. Wake on production, not on a polling
+// interval added to every round trip. Old clients still get an immediate 204.
+let waiting=null;
+function deliver(res){
+  if(config.mode==='speaker'){
+    if(!audio.length)return false;
+    reply(res,200,Buffer.concat(audio.splice(0)),'application/octet-stream');
+  }else if(mirrorGeneration){
+    if(mirrorFailed){reply(res,415);return true}
+    if(!mirrorPackets.length)return false;
+    const batch=mirrorPackets.splice(0,8);
+    // Restore the short queue after the first delta-only batch catches up.
+    if(!mirrorPackets.length&&batch[0][0]===2)mirrorStarting=false;
+    reply(res,200,Buffer.concat(batch),'application/octet-stream');
+  }else{
+    if(!frame)return false;
+    res.setHeader('X-Revision',String(revision));
+    reply(res,200,frame,'image/jpeg');
+  }
+  return true;
+}
+function waitForMedia(res){
+  if(waiting)waiting(false);
+  const timeout=setTimeout(()=>finish(false),180);
+  function finish(ready){
+    if(waiting!==finish)return;
+    clearTimeout(timeout);waiting=null;
+    if(!res.destroyed&&(!ready||!deliver(res)))reply(res,204);
+  }
+  waiting=finish;
+  res.once('close',()=>finish(false));
+}
 function receive(req,res){
   const done=(...args)=>reply(res,...args);
   if('https://'+req.headers.host!==origin)return done(404);
@@ -63,6 +324,9 @@ function receive(req,res){
   if(mode==='portal'&&req.url.startsWith(portalPath))return portal(req,res);
   if(!req.url.startsWith(route))return done(404);
   const action=req.url.slice(route.length);
+  if(req.method==='GET'&&mode==='wifimic'&&approved&&action==='pcm.js'){
+    return done(200,microphoneModule,'text/javascript; charset=utf-8');
+  }
   const id=req.headers['x-quant'];
   if(req.method!=='POST'||req.headers.origin!==origin||typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return done(403);
   if(action==='pair'&&!client){
@@ -81,25 +345,46 @@ function receive(req,res){
   if(++hits>150)return done(429);
   if(action==='get'&&mode==='portal')return done(200,portalPath);
   if(action==='get'&&mode==='deck')return done(200,JSON.stringify(deck),'application/json');
-  if(action==='get'&&mode==='speaker')return audio.length?done(200,Buffer.concat(audio.splice(0)),'application/octet-stream'):done(204);
-  if(action==='get'&&(mode==='second'||mode==='clipboard')){
+  if(action==='get'&&(mode==='speaker'||mode==='second')){
+    if(mode==='second'){
+      const video=req.headers['x-video'];
+      if(video){
+        if(!config.videoMirror||!['1','key'].includes(video))return done(415);
+        selectMirror(video)
+      }else if(mirrorGeneration||mirrorPaused)selectMirror(false)
+    }
+    if((mode==='speaker'||mirrorGeneration||req.headers['x-revision']!==String(revision))&&deliver(res))return;
+    if(req.headers['x-wait']==='1')return waitForMedia(res);
+    return done(204)
+  }
+  if(action==='get'&&mode==='clipboard'){
     if(req.headers['x-revision']===String(revision))return done(204);
     res.setHeader('X-Revision',String(revision));
+    return done(200,text)
   }
-  if(action==='get'&&mode==='second')return frame?done(200,frame,'image/jpeg'):done(204);
-  if(action==='get'&&mode==='clipboard')return done(200,text);
   if(action==='ping')return done(200);
   if(action==='clear'&&mode==='wificam'){
-    latest=Math.max(latest,Number(req.headers['x-sequence'])||0);frame=null;
+    const seq=Number(req.headers['x-sequence']??latest+1);
+    if(!Number.isSafeInteger(seq)||seq<0)return done(400);
+    if(seq<=latest)return done(200);
+    latest=seq;frame=pendingPreview=null;resetVideo();
+    arrivals.length=0;fps=0;lastPreview=-Infinity;jpegReason='';
+    obsGeneration++;
     for(const res of watchers)res.end();
+    // The next camera can publish before Node emits close on the old responses.
+    watchers.clear();
     send({clear:true});return done(200)
   }
-  if(action!=='put'||(mode==='second'||mode==='speaker'))return done(404);
-  const max=limits[mode],chunks=[];let n=0;
+  const video=mode==='wificam'&&action==='video'&&config.binaryPreview;
+  const report=mode==='speaker'&&action==='speaker'&&config.shortAudio;
+  if(!video&&!report&&(action!=='put'||mode==='second'||mode==='speaker'))return done(404);
+  const max=video?640005:report?192:limits[mode],chunks=[];let n=0;
   req.on('data',b=>{n+=b.length;if(n<=max)chunks.push(b);else req.destroy()});
   req.on('end',()=>{
-    if(n>max||process.stdout.writableLength>1048576)return done(429);
+    if(n>max||(mode!=='wificam'&&process.stdout.writableLength>1048576))return done(429);
     const b=Buffer.concat(chunks);
+    if(report)return speakerReport(res,b);
+    if(video)return acceptVideo(req,res,b);
     if(mode==='deck'){
       try{
         const {page,slot}=JSON.parse(b.toString());
@@ -110,7 +395,16 @@ function receive(req,res){
     else if(mode==='wificam'){
       if(n<4||b.readUInt16BE()!==0xffd8)return done(400);
       const seq=Number(req.headers['x-sequence']||latest+1);
-      if(Number.isSafeInteger(seq)&&seq>latest){latest=seq;publish(b)}
+      if(Number.isSafeInteger(seq)&&seq>latest){
+        latest=seq;
+        // Only relay a fixed, local diagnostic on a mode change. Never copy
+        // browser errors, arbitrary headers or device identifiers to the UI.
+        const reason=req.headers['x-camera-fallback']||(config.cameraExtensionMissing?'extension':'');
+        if(config.binaryPreview&&jpegReasons.has(reason)&&jpegReason!==reason){
+          jpegReason=reason;send({jpegReason:reason})
+        }
+        publish(b)
+      }
     }else if(mode==='wifimic'){
       if(n%2!==0)return done(400);
       send({pcm:b.toString('base64')});
@@ -121,6 +415,29 @@ function receive(req,res){
     done(200);
   });
 }
+// An MJPEG response can end cleanly, leaving its final picture in the
+// browser without an error event. A quick camera switch can also fall
+// entirely between status checks. Give each new stream a distinct URL.
+const obsPage=`<!doctype html>
+<style>body{background:black;margin:0}img{width:100%;height:100%;object-fit:contain;position:fixed;inset:0}</style>
+<img alt=""><script>
+const img=document.querySelector('img');
+const clear=()=>img.removeAttribute('src');
+img.onerror=clear;
+async function poll(){
+  try{
+    const r=await fetch(location.pathname+'/status');
+    const id=r.headers.get('X-Stream-Generation');
+    if(r.status!==200||!id)clear();
+    else{
+      const source=location.pathname+'/stream?g='+id;
+      if(img.getAttribute('src')!==source)img.src=source;
+    }
+  }catch{clear()}
+  setTimeout(poll,350);
+}
+poll();
+</script>`;
 function start(){
   const {ip,cert,key,mode}=config;
   if(!Object.hasOwn(limits,mode))process.exit(1);
@@ -138,14 +455,21 @@ function start(){
   const view='/'+crypto.randomBytes(24).toString('hex');
   const local=http.createServer((req,res)=>{
     if(req.headers.host!=='127.0.0.1:'+local.address().port||req.method!=='GET')return reply(res,404);
-    if(req.url===view)return reply(res,200,'<!doctype html><style>body{background:black;margin:0}img{width:100%;height:100%;object-fit:contain;position:fixed;inset:0}</style><img alt=""><script>const img=document.querySelector("img");function connect(){img.src=location.pathname+"/stream"}img.onerror=()=>{img.removeAttribute("src");setTimeout(connect,900)};connect();setInterval(async()=>{try{const r=await fetch(location.pathname+"/status");if(r.status===204){img.removeAttribute("src")}else if(!img.hasAttribute("src")){connect()}}catch{img.removeAttribute("src")}},750)</script>','text/html');
-    if(req.url===view+'/status')return reply(res,frame?200:204);
-    if(req.url===view+'/stream'){
+    if(req.url===view)return reply(res,200,obsPage,'text/html');
+    const fresh=arrivals.length&&performance.now()-arrivals.at(-1)<1500;
+    if(req.url===view+'/status'){
+      res.setHeader('X-Stream-Generation',String(obsGeneration));
+      return reply(res,fresh&&(frame||videoLive)?200:204);
+    }
+    if(req.url===view+'/frame'&&!fresh)return reply(res,204);
+    if(req.url===view+'/stream'||req.url===view+'/stream?g='+obsGeneration){
       if(watchers.size>=6)return reply(res,429);
       res.writeHead(200,{'Content-Type':'multipart/x-mixed-replace; boundary=quantframe','Cache-Control':'no-store'});
       res.flushHeaders();
-      watchers.add(res);res.on('close',()=>watchers.delete(res));return;
+      const retire=()=>watchers.delete(res);
+      watchers.add(res);res.once('close',retire);res.once('error',retire);return;
     }
+    if(req.url===view+'/frame'&&videoLive)return snapshot(res);
     if(req.url===view+'/frame')return frame?reply(res,200,frame,'image/jpeg'):reply(res,204);
     reply(res,404);
   });
@@ -154,13 +478,49 @@ function start(){
 lines.on('line',line=>{
   const msg=JSON.parse(line);
   if(!config){config=msg;start();return}
-  if(client&&msg.allow===code){approved=true;last=Date.now();send({ready:true})}
+  if(client&&msg.allow===code){approved=true;last=Date.now();send({ready:true});startRelay()}
+  if(approved&&relayPlaying&&relayJPEG&&typeof msg.relayVideo==='string'&&
+     msg.relayVideo.startsWith(relayJPEG+':')){
+    const payload=msg.relayVideo.slice(msg.relayVideo.indexOf(':')+1);
+    if(payload)relay.push(Buffer.from(payload,'base64'));
+    else send({relay:'unsupported'})
+  }
+  if(approved&&videoLive&&msg.videoError===String(videoSession))videoFailed=true;
+  const picture=msg.obsFrame??msg.obsSnapshot;
+  if(approved&&videoLive&&typeof picture==='string'&&picture.startsWith(videoSession+':')){
+    const jpeg=Buffer.from(picture.slice(picture.indexOf(':')+1),'base64');
+    if(msg.obsFrame)publishOBS(jpeg);
+    for(const finish of snapshots)finish(jpeg)
+  }
   if(approved&&msg.deck)deck=msg.deck;
-  if(approved&&msg.sound){audio.push(Buffer.from(msg.sound,'base64'));if(audio.length>4)audio.shift()}
-  if(approved&&msg.frame){frame=Buffer.from(msg.frame,'base64');revision++}
+  if(approved&&config.mode==='speaker'&&msg.sound){
+    audio.push(Buffer.from(msg.sound,'base64'));
+    if(audio.length>4)audio.shift();
+    if(config.shortAudio){
+      const size=audio.reduce((n,block)=>n+block.length,0);
+      if(size>15360)audio.splice(0,audio.length,Buffer.concat(audio).subarray(size-15360));
+    }
+    waiting?.(true)
+  }
+  if(approved&&config.mode==='second'&&msg.mirrorVideo)queueMirror(msg.mirrorVideo);
+  if(approved&&mirrorGeneration&&msg.mirrorError===String(mirrorGeneration)){
+    mirrorFailed=true;waiting?.(true)
+  }
+  if(approved&&config.mode==='second'&&!mirrorPaused&&!mirrorGeneration&&msg.frame){
+    frame=Buffer.from(msg.frame,'base64');revision++;waiting?.(true)
+  }
   if(approved&&typeof msg.text==='string'){text=msg.text;revision++}
 });
 lines.on('close',()=>process.exit());
-setInterval(()=>{if(Date.now()-last>(approved&&config?.mode!=='portal'?20000:180000))process.exit()},1000);
+setInterval(()=>{
+  const idle=Date.now()-last;
+  if(idle>(approved&&config?.mode!=='portal'?20000:180000))return process.exit();
+  // The Mac receiver long-polls even for a still picture. No request for
+  // several seconds means the page is hidden, frozen or no longer reachable.
+  if(approved&&config.mode==='second'&&config.videoMirror&&!mirrorPaused&&idle>=3000){
+    mirrorPaused=true;frame=null;mirrorPackets.length=0;
+    send({mirrorPaused:true})
+  }
+},1000);
 setTimeout(()=>process.exit(),7200000);
 

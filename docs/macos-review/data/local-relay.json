@@ -1,0 +1,8 @@
+[
+  {
+    "suite": "CameraVideoTests",
+    "passed": true,
+    "seconds": 24.93,
+    "details": "Approval, malformed groups, 415 recovery, OBS continuity, 429 backpressure, order, stale uploads and clear OK.\n540p AVC 90 pictures at 30.0 Hz, 1467 kb/s\n  preview 90 (30.0 fps), age p50/p95 3.0/6.8 ms, gap p95/max 35.8/37.9 ms\n  layer 90 (30.0 fps), age p50/p95 16.8/20.1 ms, gap p95/max 35.4/35.7 ms\n  OBS 90 (30.0 fps), age p50/p95 5.6/10.6 ms, gap p95/max 36.0/39.6 ms\n  panel counters received 30, preview 30 fps, layer 960×540\n  402.5 ms blocked: 12 OBS, 0 late, fresh after 0.1 ms\n720p AVC 90 pictures at 30.0 Hz, 2284 kb/s\n  preview 90 (30.0 fps), age p50/p95 4.7/7.1 ms, gap p95/max 36.2/38.7 ms\n  layer 90 (30.0 fps), age p50/p95 16.9/19.8 ms, gap p95/max 36.4/36.9 ms\n  OBS 90 (30.0 fps), age p50/p95 8.7/12.0 ms, gap p95/max 37.0/40.4 ms\n  panel counters received 30, preview 30 fps, layer 960×540\n  403.9 ms blocked: 12 OBS, 0 late, fresh after 0.1 ms\n1080p AVC 90 pictures at 30.0 Hz, 4099 kb/s\n  preview 90 (30.0 fps), age p50/p95 4.5/6.8 ms, gap p95/max 37.4/38.9 ms\n  layer 90 (30.0 fps), age p50/p95 17.0/20.7 ms, gap p95/max 35.8/37.0 ms\n  OBS 90 (30.0 fps), age p50/p95 9.7/12.5 ms, gap p95/max 37.6/39.7 ms\n  panel counters received 30, preview 30 fps, layer 960×540\n  404.8 ms blocked: 12 OBS, 0 late, fresh after 0.1 ms\nStop during decode, re-pair and remote disconnect OK."
+  }
+]

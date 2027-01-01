@@ -1,0 +1,27 @@
+{
+  "build12": {
+    "bitmapMedianMs": 15.895040999999999,
+    "bitmapP95Ms": 17.220667,
+    "editTotalMedianMs": 588.725418,
+    "layoutMedianMs": 10.5040625,
+    "layoutP95Ms": 18.016792,
+    "perTrialEditTotalMs": [589.200874, 589.496123, 588.249962, 584.119792],
+    "searchBatchMedianMs": 133.147125,
+    "searchSum": [2400, 2400, 2400, 2400],
+    "trials": 4,
+    "uiCounts": [86, 45, 40, 39, 39, 103, 96, 20, 3, 3, 3, 103, 98, 2, 2, 103, 103, 37, 22, 21, 21, 103]
+  },
+  "note": "Offscreen layout and bitmap are separately timed; totals sum these spans, excluding yields and sleeps. Search batch is 1,200 queries without drawing.",
+  "pr71": {
+    "bitmapMedianMs": 15.525146,
+    "bitmapP95Ms": 16.735375,
+    "editTotalMedianMs": 717.271125,
+    "layoutMedianMs": 20.244436999999998,
+    "layoutP95Ms": 24.304917,
+    "perTrialEditTotalMs": [717.584501, 715.260623, 716.957749, 722.808499],
+    "searchBatchMedianMs": 318.506208,
+    "searchSum": [2400, 2400, 2400, 2400],
+    "trials": 4,
+    "uiCounts": [86, 44, 40, 39, 39, 103, 96, 20, 3, 3, 3, 103, 98, 2, 2, 103, 103, 36, 22, 21, 21, 103]
+  }
+}

@@ -113,6 +113,10 @@ impl Encoder {
         match unsafe { vx_frame(self.ptr, flags, ms as i64 * 10_000) } {
             0 => Ok(false),
             1 => Ok(true),
+            2 => {
+                super::note("display reopened");
+                Ok(false)
+            }
             code => Err(failure(code)),
         }
     }
@@ -1367,6 +1371,38 @@ mod tests {
             println!("{packets} packets, {:?} per frame", busy / 60);
             assert!(packets >= if repeat { 55 } else { 2 }, "{packets}");
         }
+    }
+    /// The same encoder carries on after Windows ends the duplication. When that
+    /// keeps happening, the full restart takes over.
+    #[test]
+    #[ignore = "Captures the real desktop"]
+    fn capture_survives_a_lost_duplication() {
+        unsafe extern "C" {
+            fn vx_lose(d: *mut c_void);
+        }
+        let mut e = Encoder::open(&Options::default(), 0).unwrap();
+        let (mut ms, mut packets) = (0, 0);
+        let mut run = |e: &mut Encoder, frames: u64| -> Result<u64> {
+            let mut sent = 0;
+            for _ in 0..frames {
+                sent += e.frame(ms == 0, true, ms)? as u64;
+                ms += 16;
+                while let Some(f) = e.packet() {
+                    packets += !f.data.is_empty() as u64;
+                }
+                thread::sleep(Duration::from_millis(16));
+            }
+            Ok(sent)
+        };
+        run(&mut e, 30).unwrap();
+        for _ in 0..3 {
+            unsafe { vx_lose(e.ptr) };
+            let sent = run(&mut e, 30).unwrap();
+            assert!(sent >= 25, "{sent}");
+        }
+        unsafe { vx_lose(e.ptr) };
+        assert!(run(&mut e, 1).is_err());
+        assert!(packets >= 100, "{packets}");
     }
     /// AMD's encoder sometimes froze when it was closed with a frame still inside.
     #[test]

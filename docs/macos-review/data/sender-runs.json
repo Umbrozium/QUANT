@@ -1,0 +1,259 @@
+{
+  "versions": {
+    "71": "Build 12 b4fe47c"
+  },
+  "environment": {
+    "architecture": "arm64",
+    "processor": "Apple M4 Pro",
+    "macOS": "27.3.1",
+    "engine": "macOS WKWebView, nonpersistent, unattached"
+  },
+  "method": {
+    "source": "Deterministic synthetic 1920x1080 canvas, 30 Hz",
+    "scheduling": "Simulated camera callbacks and RAF; native host clock for JS timeouts",
+    "link": "In-memory FIFO with specified Mbit/s and 20 ms response delay",
+    "throughput": "10 s runs per setting, includes startup",
+    "quality": "Separate 6 s runs, H.264 WebCodecs decode, luma PSNR/SSIM/MAE at 640x360",
+    "latency": "Encode call to WebCodecs output; intercepted fetch to simulated response",
+    "units": "Decimal Mbit/s, application payload bytes without HTTP/TLS headers"
+  },
+  "runs": [
+    {
+      "case": "auto2",
+      "version": "71",
+      "seconds": 10,
+      "rateMbit": 2,
+      "repeat": 1,
+      "quality": false,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "ackFrames": 243,
+      "ackFPS": 24.3,
+      "ackBytes": 1482543,
+      "ackMbit": 1.186,
+      "encodedDimensions": {
+        "1280x720": 121,
+        "720x404": 89,
+        "960x540": 36
+      },
+      "jpegSends": 0,
+      "encodeMs": {
+        "p50": 4.0,
+        "p95": 5.75
+      },
+      "requestMs": {
+        "p50": 37.0,
+        "p95": 199.2
+      },
+      "after2Seconds": {
+        "ackFPS": 25.625,
+        "ackMbit": 1.255
+      }
+    },
+    {
+      "case": "auto2",
+      "version": "71",
+      "seconds": 10,
+      "rateMbit": 2,
+      "repeat": 2,
+      "quality": false,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "ackFrames": 245,
+      "ackFPS": 24.5,
+      "ackBytes": 1483375,
+      "ackMbit": 1.187,
+      "encodedDimensions": {
+        "1280x720": 122,
+        "720x404": 89,
+        "960x540": 36
+      },
+      "jpegSends": 0,
+      "encodeMs": {
+        "p50": 4.0,
+        "p95": 6.0
+      },
+      "requestMs": {
+        "p50": 37.0,
+        "p95": 208.9
+      },
+      "after2Seconds": {
+        "ackFPS": 25.75,
+        "ackMbit": 1.255
+      }
+    },
+    {
+      "case": "auto2",
+      "version": "71",
+      "seconds": 6,
+      "rateMbit": 2,
+      "repeat": 1,
+      "quality": true,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "samples": 8,
+      "decodedDimensions": {
+        "720x404": 5,
+        "960x540": 2,
+        "1280x720": 1
+      },
+      "psnr": 23.309,
+      "ssim": 0.415,
+      "mae": 13.349
+    },
+    {
+      "case": "fixed20",
+      "version": "71",
+      "seconds": 10,
+      "rateMbit": 20,
+      "repeat": 1,
+      "quality": false,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "ackFrames": 296,
+      "ackFPS": 29.6,
+      "ackBytes": 2813160,
+      "ackMbit": 2.251,
+      "encodedDimensions": {
+        "1280x720": 297
+      },
+      "jpegSends": 0,
+      "encodeMs": {
+        "p50": 5.0,
+        "p95": 6.0
+      },
+      "requestMs": {
+        "p50": 25.0,
+        "p95": 30.0
+      },
+      "after2Seconds": {
+        "ackFPS": 30.0,
+        "ackMbit": 2.231
+      }
+    },
+    {
+      "case": "fixed20",
+      "version": "71",
+      "seconds": 10,
+      "rateMbit": 20,
+      "repeat": 2,
+      "quality": false,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "ackFrames": 296,
+      "ackFPS": 29.6,
+      "ackBytes": 2826972,
+      "ackMbit": 2.262,
+      "encodedDimensions": {
+        "1280x720": 297
+      },
+      "jpegSends": 0,
+      "encodeMs": {
+        "p50": 5.0,
+        "p95": 6.0
+      },
+      "requestMs": {
+        "p50": 25.0,
+        "p95": 30.0
+      },
+      "after2Seconds": {
+        "ackFPS": 30.0,
+        "ackMbit": 2.246
+      }
+    },
+    {
+      "case": "fixed20",
+      "version": "71",
+      "seconds": 6,
+      "rateMbit": 20,
+      "repeat": 1,
+      "quality": true,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "samples": 12,
+      "decodedDimensions": {
+        "1280x720": 12
+      },
+      "psnr": 23.719,
+      "ssim": 0.492,
+      "mae": 12.805
+    },
+    {
+      "case": "fullhd20",
+      "version": "71",
+      "seconds": 10,
+      "rateMbit": 20,
+      "repeat": 1,
+      "quality": false,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "ackFrames": 287,
+      "ackFPS": 28.7,
+      "ackBytes": 6651357,
+      "ackMbit": 5.321,
+      "encodedDimensions": {
+        "1920x1080": 288
+      },
+      "jpegSends": 0,
+      "encodeMs": {
+        "p50": 9.0,
+        "p95": 10.0
+      },
+      "requestMs": {
+        "p50": 29.0,
+        "p95": 37.0
+      },
+      "after2Seconds": {
+        "ackFPS": 29.5,
+        "ackMbit": 5.123
+      }
+    },
+    {
+      "case": "fullhd20",
+      "version": "71",
+      "seconds": 10,
+      "rateMbit": 20,
+      "repeat": 2,
+      "quality": false,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "ackFrames": 287,
+      "ackFPS": 28.7,
+      "ackBytes": 6636251,
+      "ackMbit": 5.309,
+      "encodedDimensions": {
+        "1920x1080": 288
+      },
+      "jpegSends": 0,
+      "encodeMs": {
+        "p50": 9.0,
+        "p95": 10.0
+      },
+      "requestMs": {
+        "p50": 29.0,
+        "p95": 36.0
+      },
+      "after2Seconds": {
+        "ackFPS": 29.5,
+        "ackMbit": 5.086
+      }
+    },
+    {
+      "case": "fullhd20",
+      "version": "71",
+      "seconds": 6,
+      "rateMbit": 20,
+      "repeat": 1,
+      "quality": true,
+      "sourceFPS": 30.0,
+      "errors": 0,
+      "samples": 12,
+      "decodedDimensions": {
+        "1920x1080": 12
+      },
+      "psnr": 28.655,
+      "ssim": 0.85,
+      "mae": 7.07
+    }
+  ]
+}

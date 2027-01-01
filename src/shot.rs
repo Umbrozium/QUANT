@@ -29,6 +29,8 @@ impl Default for Settings {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
     Pick,
+    /// Copies the text in the picked area. No picture is kept and QUANT stays closed.
+    Text,
     Screen,
 }
 #[derive(Default)]
@@ -38,11 +40,11 @@ pub struct Panel {
     color: Option<[u8; 3]>,
 }
 /// The shortcut works while the main window is hidden and its UI is asleep.
-static LIVE: Mutex<Option<(Settings, bool)>> = Mutex::new(None);
+static LIVE: Mutex<Option<(Settings, bool, bool)>> = Mutex::new(None);
 static THUMB: Mutex<Option<image::RgbImage>> = Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
-pub fn configure(s: &Settings, sounds: bool) {
-    *LIVE.lock().unwrap() = Some((s.clone(), sounds));
+pub fn configure(s: &Settings, sounds: bool, en: bool) {
+    *LIVE.lock().unwrap() = Some((s.clone(), sounds, en));
 }
 
 /// A frozen copy of the whole virtual desktop, 32-bit BGRA, top row first.
@@ -91,7 +93,7 @@ fn freeze() -> Result<Frozen> {
         })
     }
 }
-unsafe fn dib(dc: HDC, w: i32, h: i32, bits: &mut *mut std::ffi::c_void) -> HBITMAP {
+pub(super) unsafe fn dib(dc: HDC, w: i32, h: i32, bits: &mut *mut std::ffi::c_void) -> HBITMAP {
     let mut info = BITMAPINFO::default();
     info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as _;
     info.bmiHeader.biWidth = w;
@@ -530,7 +532,7 @@ fn save(img: &image::RgbImage, folder: &Path) -> Result<PathBuf> {
 fn take(app: &AppHandle, mode: Mode, s: &Settings) -> Result<Option<V>> {
     let frozen = freeze()?;
     let (frozen, picked) = match mode {
-        Mode::Pick => pick(frozen, green())?,
+        Mode::Pick | Mode::Text => pick(frozen, green())?,
         Mode::Screen => {
             let mut at = POINT::default();
             unsafe { GetCursorPos(&mut at) };
@@ -548,6 +550,15 @@ fn take(app: &AppHandle, mode: Mode, s: &Settings) -> Result<Option<V>> {
         }
         Some(Picked::Area(r)) => {
             let img = frozen.crop(r).ok_or("timeout")?;
+            if matches!(mode, Mode::Text) {
+                let text = read_text(img)?;
+                if !text.is_empty() {
+                    arboard::Clipboard::new()
+                        .and_then(|mut b| b.set_text(text.clone()))
+                        .map_err(|_| "clipboard")?;
+                }
+                return Ok(Some(json!({ "text": text })));
+            }
             // Save first: a busy clipboard must not lose the picture.
             let path = if s.save {
                 Some(save(&img, &folder(app.clone())?)?)
@@ -582,6 +593,33 @@ fn take(app: &AppHandle, mode: Mode, s: &Settings) -> Result<Option<V>> {
         }
     }
 }
+/// Empty when there is no text.
+fn read_text(img: image::RgbImage) -> Result<String> {
+    // Video captions and small print are read more reliably when enlarged.
+    let (w, h) = img.dimensions();
+    let img = if w.max(h) < 1300 {
+        image::imageops::resize(&img, w * 2, h * 2, image::imageops::FilterType::CatmullRom)
+    } else {
+        img
+    };
+    Ok(vision::recognize(&img, "auto").map_err(err)?.trim().to_owned())
+}
+/// A short note at the top of the screen, because QUANT stays closed.
+fn told(text: &str, en: bool) {
+    let label = if text.is_empty() {
+        tr(en, "Žádný text", "No text found").to_owned()
+    } else {
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let short: String = line.chars().take(32).collect();
+        let more = if short.len() < line.len() { "…" } else { "" };
+        format!("{}: {short}{more}", tr(en, "Zkopírováno", "Copied"))
+    };
+    let mut at = POINT::default();
+    unsafe { GetCursorPos(&mut at) };
+    let mut note = overlay::Banner::new();
+    note.show(&label, 3, monitor_at(at), true);
+    std::thread::sleep(Duration::from_millis(1600));
+}
 /// `from_window` hides QUANT first and brings it back afterwards.
 pub fn start(app: &AppHandle, mode: Mode, from_window: bool) {
     if app.hwnd == 0 || BUSY.swap(true, SeqCst) {
@@ -589,7 +627,7 @@ pub fn start(app: &AppHandle, mode: Mode, from_window: bool) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        let (s, sounds) = LIVE.lock().unwrap().clone().unwrap_or_default();
+        let (s, sounds, en) = LIVE.lock().unwrap().clone().unwrap_or_default();
         if from_window {
             app.visible(false);
             std::thread::sleep(Duration::from_millis(220) + Duration::from_secs(s.delay as u64));
@@ -600,6 +638,7 @@ pub fn start(app: &AppHandle, mode: Mode, from_window: bool) {
             app.visible(true);
         }
         match result {
+            Ok(Some(v)) if v["text"].is_string() => told(v["text"].as_str().unwrap(), en),
             Ok(Some(v)) => {
                 if sounds {
                     cues::play(cues::Cue::Saved);
@@ -609,6 +648,10 @@ pub fn start(app: &AppHandle, mode: Mode, from_window: bool) {
             Ok(None) => {}
             Err(e) => {
                 let _ = app.emit("capture-warning", e);
+                // QUANT is closed here, so the reason would stay unseen.
+                if matches!(mode, Mode::Text) {
+                    app.visible(true);
+                }
             }
         }
     });
@@ -810,4 +853,12 @@ mod tests {
         let off = between(POINT { x: 10, y: 10 }, POINT { x: 12, y: 12 });
         assert!(f.crop(off).is_none());
     }
+}
+#[test]
+fn small_text_is_read_without_the_window() {
+    let Some(path) = std::env::var_os("QUANT_OCR_FIXTURE") else { return };
+    let text = read_text(image::open(path).unwrap().to_rgb8()).unwrap();
+    assert!(text.contains("12345"), "{text}");
+    let empty = image::RgbImage::from_pixel(300, 60, image::Rgb([20, 20, 20]));
+    assert_eq!(read_text(empty).unwrap(), "");
 }

@@ -1,0 +1,19 @@
+SwiftUI action check with a test button style and simulated responses. Hidden window. German followed by English.
+Opening the sheet screen [163.0, 248.5, 326.5, 498.0] []
+Declined [TestSetup.GuidePermission.screen] Optional(TestSetup.GuidePermission.Status.needsSettings) Optional("screen")
+PASS screen request, denial, recovery and no tool launch · simulated authorization
+Opening the sheet pointer [163.0, 248.5, 326.5, 498.0] []
+Declined [TestSetup.GuidePermission.pointer] Optional(TestSetup.GuidePermission.Status.needsSettings) Optional("pointer")
+PASS pointer request, denial, recovery and no tool launch · simulated authorization
+Opening the sheet microphone [163.0, 248.5, 326.5, 498.0] []
+Declined [TestSetup.GuidePermission.microphone] Optional(TestSetup.GuidePermission.Status.needsSettings) Optional("microphone")
+PASS microphone request, denial, recovery and no tool launch · simulated authorization
+Opening the sheet screen [155.5, 233.5, 311.5, 498.0] []
+Declined [TestSetup.GuidePermission.screen] Optional(TestSetup.GuidePermission.Status.needsSettings) Optional("screen")
+PASS screen request, denial, recovery and no tool launch · simulated authorization
+Opening the sheet pointer [155.5, 233.5, 311.5, 498.0] []
+Declined [TestSetup.GuidePermission.pointer] Optional(TestSetup.GuidePermission.Status.needsSettings) Optional("pointer")
+PASS pointer request, denial, recovery and no tool launch · simulated authorization
+Opening the sheet microphone [155.5, 233.5, 311.5, 498.0] []
+Declined [TestSetup.GuidePermission.microphone] Optional(TestSetup.GuidePermission.Status.needsSettings) Optional("microphone")
+PASS microphone request, denial, recovery and no tool launch · simulated authorization

@@ -1,0 +1,67 @@
+{
+  "inputs": {
+    "Detailed image.jpg": "7f0733556b94354214cc438dfa9a564dace8d9aff9b28811fbb66bfe76572ead",
+    "Detailed image.png": "a93ac1df6a28acadf824c315f50c920c5edc8ee467f27739c11d7fcc12877966",
+    "Motion 1080p.mp4": "fdd6758446ae40fd5667ed02cece26792a57bdc1adcbacdb3f0cbb2f406083e5"
+  },
+  "engines": {
+    "71": "578003d1d26aaae221ee705ba0286969b5168a17c84aaf05502ceb4831125c66",
+    "original": "87bdaf82be91b49b958923c5f6f5b66f36b144eccf25b9daf1b4ab91c419fdce"
+  },
+  "helpers": {
+    "ffmpeg": "82977fa85fad0a4a0760fab17c58f74799556e79815a7b12de4bbe57e99e07aa",
+    "ffprobe": "d136514036a1be3fd39cc5398407826f35fff087de49d8d7e1f1e443a1332086"
+  },
+  "commits": {
+    "71": "b4fe47c",
+    "original": "a02497c"
+  },
+  "cases": [
+    [
+      "resize-png",
+      "resize",
+      "1600",
+      "Detailed image.png"
+    ],
+    [
+      "png-to-jpeg",
+      "convert",
+      "jpg",
+      "Detailed image.png"
+    ],
+    [
+      "jpeg-to-png",
+      "convert",
+      "png",
+      "Detailed image.jpg"
+    ],
+    [
+      "jpeg-normal",
+      "mega",
+      "jpg:normal",
+      "Detailed image.png"
+    ],
+    [
+      "image-to-pdf",
+      "mega",
+      "pdf:normal",
+      "Detailed image.png"
+    ],
+    [
+      "video-compress",
+      "compress",
+      "28",
+      "Motion 1080p.mp4"
+    ]
+  ],
+  "order": "Published subset grouped by case and version. Execution order is not represented.",
+  "timing": "wall perf_counter around /usr/bin/time; CPU difference of RUSAGE_CHILDREN; peak RSS and footprint from /usr/bin/time -l",
+  "notes": [
+    "71 is the packaged release engine. Original 1.25 uses a thin release CLI caller.",
+    "CPU is the difference of waited-child user and system time, including waited descendants.",
+    "Reported max RSS is the Darwin time -l high-water statistic, not the simultaneous sum of processes.",
+    "The engine peak footprint is for the directly observed process and excludes FFmpeg.",
+    "Fixtures are generated synthetic media at realistic sizes. The input hashes were checked after all runs.",
+    "Three runs per case and version. Validation and fixture generation were excluded from timing."
+  ]
+}
